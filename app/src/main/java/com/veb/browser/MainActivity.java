@@ -164,4 +164,53 @@ public class MainActivity extends Activity {
 
     void closeTab() {
         WebView old = web;
-        int i = tab
+        int i = tabs.indexOf(old);
+        tabs.remove(i);
+        holder.removeAllViews();
+        old.destroy();
+        if (tabs.isEmpty()) newTab(HOME);
+        else show(tabs.get(Math.max(0, i - 1)));
+    }
+
+    void showMenu(View anchor) {
+        PopupMenu m = new PopupMenu(this, anchor);
+        m.getMenu().add("Add bookmark");
+        m.getMenu().add("Bookmarks");
+        m.getMenu().add("Share page");
+        m.setOnMenuItemClickListener(item -> {
+            String choice = item.getTitle().toString();
+            SharedPreferences marks = getSharedPreferences("bookmarks", MODE_PRIVATE);
+            if (web.getUrl() == null) return true;
+            if (choice.equals("Add bookmark")) {
+                marks.edit().putString(web.getUrl(), String.valueOf(web.getTitle())).apply();
+                toast("Bookmarked");
+            } else if (choice.equals("Bookmarks")) {
+                List<String> urls = new ArrayList<>(marks.getAll().keySet());
+                String[] names = new String[urls.size()];
+                for (int i = 0; i < names.length; i++) names[i] = marks.getString(urls.get(i), urls.get(i));
+                new AlertDialog.Builder(this).setTitle("Bookmarks")
+                    .setItems(names, (d, i) -> web.loadUrl(urls.get(i))).show();
+            } else {
+                Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, web.getUrl());
+                startActivity(Intent.createChooser(send, "Share"));
+            }
+            return true;
+        });
+        m.show();
+    }
+
+    void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request == 1 && upload != null) {
+            upload.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data));
+            upload = null;
+        }
+    }
+
+    @Override public void onBackPressed() {
+        if (web.canGoBack()) web.goBack();
+        else if (tabs.size() > 1) closeTab();
+        else super.onBackPressed();
+    }
+}
