@@ -27,6 +27,13 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         loadList();
+        ServiceWorkerController.getInstance().setServiceWorkerClient(new ServiceWorkerClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebResourceRequest r) {
+                if (on("ads", true) && isAd(r.getUrl().getHost()))
+                    return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
+                return null;
+            }
+        });
         LinearLayout root = column();
         int dark = 0xFF07070D;
         root.setBackgroundColor(dark);
@@ -109,14 +116,26 @@ public class MainActivity extends Activity {
 
     static volatile Set<String> list = new HashSet<>();
 
-    void loadList() {
+    boolean on(String key, boolean fallback) {
+        return getSharedPreferences("settings", MODE_PRIVATE).getBoolean(key, fallback);
+    }
+
+    void loadList() { loadList(false); }
+
+    void loadList(boolean force) {
         new Thread(() -> {
-            java.io.File file = new java.io.File(getFilesDir(), "hosts.txt");
+            java.io.File file = new java.io.File(getFilesDir(), "block.txt");
             readList(file);
-            if (System.currentTimeMillis() - file.lastModified() < 7L * 86400000) return;
-            java.io.File temp = new java.io.File(getFilesDir(), "hosts.tmp");
-            try (java.io.InputStream in = new java.net.URL("https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts").openStream()) {
-                java.nio.file.Files.copy(in, temp.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            if (!force && System.currentTimeMillis() - file.lastModified() < 3L * 86400000) return;
+            java.io.File temp = new java.io.File(getFilesDir(), "block.tmp");
+            try (java.io.OutputStream out = new java.io.FileOutputStream(temp)) {
+                for (String source : new String[]{"https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts", "https://adaway.org/hosts.txt"}) {
+                    try (java.io.InputStream in = new java.net.URL(source).openStream()) {
+                        byte[] buffer = new byte[8192];
+                        for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
+                        out.write('\n');
+                    }
+                }
                 if (temp.renameTo(file)) readList(file);
             } catch (java.io.IOException ignored) { }
         }).start();
@@ -128,7 +147,7 @@ public class MainActivity extends Activity {
             String line;
             while ((line = in.readLine()) != null) {
                 String[] parts = line.split("\\s+");
-                if (parts.length > 1 && parts[0].equals("0.0.0.0") && !parts[1].equals("0.0.0.0")) found.add(parts[1]);
+                if (parts.length > 1 && (parts[0].equals("0.0.0.0") || parts[0].equals("127.0.0.1")) && parts[1].indexOf('.') > 0 && !parts[1].equals("0.0.0.0")) found.add(parts[1]);
             }
             list = found;
         } catch (java.io.IOException ignored) { }
@@ -164,9 +183,14 @@ public class MainActivity extends Activity {
                     return new WebResourceResponse("text/html", "utf-8", new java.io.ByteArrayInputStream(page().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
                 if ((HOME + "logo.png").equals(r.getUrl().toString()))
                     return new WebResourceResponse("image/png", null, getResources().openRawResource(R.drawable.icon));
-                if (!r.isForMainFrame() && isAd(r.getUrl().getHost()) && blocked.incrementAndGet() > 0)
+                if (!r.isForMainFrame() && on("ads", true) && isAd(r.getUrl().getHost()) && blocked.incrementAndGet() > 0)
                     return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
                 return null;
+            }
+            @Override public void onPageFinished(WebView v, String u) {
+                if (u.startsWith("http") && !u.startsWith(HOME)) saveHistory(u, v.getTitle());
+                if (!on("ads", true)) return;
+                v.evaluateJavascript("(function(){var s=document.createElement('style');s.textContent='ins.adsbygoogle,[id^=google_ads],[id^=div-gpt-ad],iframe[src*=doubleclick],.advertisement,.ad-banner,.ad-container,[id*=taboola],[class*=taboola],.OUTBRAIN{display:none!important}';document.documentElement.appendChild(s)})()", null);
             }
             @Override public void onPageStarted(WebView v, String u, Bitmap icon) {
                 if (v == web) bar.setText(HOME.equals(u) ? "" : u);
@@ -180,10 +204,33 @@ public class MainActivity extends Activity {
                     if (!HOME.equals(v.getUrl())) return !HOME.equals(link);
                     if (link.equals(HOME + "add")) { addSite(); return true; }
                     if (link.equals(HOME + "remove")) { removeSite(); return true; }
+                    if (link.equals(HOME + "settings")) { showSettings(); return true; }
+                    if (link.startsWith(HOME + "share")) {
+                        startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_TEXT, r.getUrl().getQueryParameter("q")), "Share"));
+                        return true;
+                    }
+                    if (link.equals(HOME + "city")) { askCity(); return true; }
                     return false;
                 }
+                if (r.isForMainFrame() && !r.hasGesture() && isAd(r.getUrl().getHost())) { blocked.incrementAndGet(); return true; }
                 String scheme = r.getUrl().getScheme();
-                if ("http".equals(scheme) || "https".equals(scheme)) return false;
+                if ("http".equals(scheme) || "https".equals(scheme)) {
+                    String host = r.getUrl().getHost();
+                    if (r.isForMainFrame() && on("ads", true) && isAd(host)) {
+                        blocked.incrementAndGet();
+                        toast("Blocked an ad page");
+                        return true;
+                    }
+                    String from = v.getUrl() == null ? null : Uri.parse(v.getUrl()).getHost();
+                    if (r.isForMainFrame() && on("ask", false) && host != null && from != null && !from.equals("veb.home")
+                            && !from.contains("google.") && !site(from).equals(site(host))) {
+                        new AlertDialog.Builder(MainActivity.this).setTitle("Leave this site?").setMessage("Open " + host + "?")
+                            .setPositiveButton("Open", (d, i) -> v.loadUrl(link)).setNegativeButton("Stay", null).show();
+                        return true;
+                    }
+                    return false;
+                }
                 if ("tel".equals(scheme) || "mailto".equals(scheme) || "upi".equals(scheme)) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); }
                     catch (ActivityNotFoundException e) { toast("No app can open this link"); }
@@ -298,11 +345,22 @@ public class MainActivity extends Activity {
 
     String tile(String url, String name) {
         String host = Uri.parse(url).getHost();
+        if ("web.whatsapp.com".equals(host)) host = "www.whatsapp.com";
         return "<a class='a' href='" + android.text.TextUtils.htmlEncode(url) + "'><i><img src='https://www.google.com/s2/favicons?sz=128&domain="
             + Uri.encode(host == null ? "" : host) + "'></i>" + android.text.TextUtils.htmlEncode(name) + "</a>";
     }
 
+    void askCity() {
+        final SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        final EditText city = new EditText(this);
+        city.setText(prefs.getString("city", ""));
+        new AlertDialog.Builder(this).setTitle("City for weather effects").setView(city)
+            .setPositiveButton("Save", (d, i) -> { prefs.edit().putString("city", city.getText().toString().trim()).apply(); web.reload(); })
+            .setNegativeButton("Cancel", null).show();
+    }
+
     String page() {
+        String city = Uri.encode(getSharedPreferences("settings", MODE_PRIVATE).getString("city", "")).replace("'", "%27");
         StringBuilder tiles = new StringBuilder();
         tiles.append(tile("https://www.youtube.com", "YouTube"));
         tiles.append(tile("https://web.whatsapp.com", "WhatsApp"));
@@ -325,9 +383,13 @@ public class MainActivity extends Activity {
             + "#c{transition:opacity .8s,transform .8s}.h{opacity:0;transform:translateY(10px)}#t{font-size:18px;line-height:1.5}#n{text-align:right;color:#00e5ff;margin-top:10px}</style>"
             + "<img class='logo' src='" + HOME + "logo.png'><h2 id='w'></h2>"
             + "<form action='https://www.google.com/search'><input name='q' placeholder='Search the web'></form>"
-            + "<div class='g'>" + tiles + "</div><a class='s' href='" + HOME + "remove'>Remove a shortcut</a>"
+            + "<div class='g'>" + tiles + "</div><a class='s' href='" + HOME + "remove'>Remove a shortcut</a><a class='s' href='" + HOME + "settings'>&#9881; Settings</a>"
             + "<div class='s'>&#128737; " + blocked.get() + " ads and trackers blocked</div>"
-            + "<div class='q'><div id='c'><div id='t'></div><div id='n'></div></div></div>"
+            + "<a class='s' id='m' href='" + HOME + "city'>&#10052; Set your city for weather effects</a><canvas id='k' style='position:fixed;inset:0;pointer-events:none'></canvas>"
+            + "<div class='q' id='box'><div id='c'><div id='t'></div><div id='n'></div></div>"
+            + "<div style='display:flex;gap:10px;margin-top:8px'><button id='love'>&#9825;</button><button id='share'>Share</button><button id='next'>Next &#8594;</button></div>"
+            + "<div style='height:3px;margin-top:14px;background:#ffffff1a'><div id='bar' style='height:3px;width:0;background:linear-gradient(90deg,#00e5ff,#ff2d75)'></div></div></div>"
+            + "<style>button{background:#ffffff14;color:#fff;border:0;border-radius:20px;padding:9px 16px;font-size:14px}button:active{transform:scale(.9)}</style>"
             + "<script>var $=function(x){return document.getElementById(x)},H=new Date().getHours();"
             + "$('w').textContent=H<5?'Up late?':H<12?'Good morning':H<17?'Good afternoon':'Good evening';"
             + "var Q=[['The only way to do great work is to love what you do.','Steve Jobs'],"
@@ -335,8 +397,73 @@ public class MainActivity extends Activity {
             + "['The biggest risk is not taking any risk.','Mark Zuckerberg'],"
             + "['Your most unhappy customers are your greatest source of learning.','Bill Gates'],"
             + "['If you are not embarrassed by the first version of your product, you\\u2019ve launched too late.','Reid Hoffman']];"
-            + "var i=Math.floor(Math.random()*Q.length);function f(){var q=Q[i++%Q.length];$('t').textContent=q[0];$('n').textContent='\\u2014 '+q[1];$('c').className=''}"
-            + "f();setInterval(function(){$('c').className='h';setTimeout(f,800)},30000)</script>";
+            + "var i=Math.floor(Math.random()*Q.length),q,age=0,x=0;function heart(){$('love').textContent=localStorage.getItem(q[0])?'♥':'♡'}"
+            + "function f(){q=Q[i++%Q.length];$('t').textContent=q[0];$('n').textContent='— '+q[1];$('c').className='';heart()}"
+            + "function go(){age=0;$('c').className='h';setTimeout(f,400)}f();"
+            + "setInterval(function(){age++;$('bar').style.width=age/3+'%';if(age>=300)go()},100);"
+            + "$('next').onclick=go;$('love').onclick=function(){localStorage.getItem(q[0])?localStorage.removeItem(q[0]):localStorage.setItem(q[0],1);heart()};"
+            + "$('share').onclick=function(){location.href='" + HOME + "share?q='+encodeURIComponent(q[0]+' — '+q[1])};"
+            + "$('box').ontouchstart=function(e){x=e.touches[0].clientX};$('box').ontouchend=function(e){if(Math.abs(e.changedTouches[0].clientX-x)>60)go()};"
+            + "function fall(rain){var k=$('k'),g=k.getContext('2d'),W=k.width=innerWidth,H=k.height=innerHeight,P=[];"
+            + "for(var n=0;n<90;n++)P.push([Math.random()*W,Math.random()*H,Math.random()*2+1]);"
+            + "(function d(){g.clearRect(0,0,W,H);g.fillStyle=rain?'#7fc8ff88':'#ffffffcc';P.forEach(function(p){"
+            + "if(rain){g.fillRect(p[0],p[1],1,p[2]*7);p[1]+=p[2]*6}else{g.beginPath();g.arc(p[0],p[1],p[2],0,7);g.fill();p[1]+=p[2]*.6;p[0]+=Math.sin(p[1]/40)*.4}"
+            + "if(p[1]>H){p[1]=-9;p[0]=Math.random()*W}});requestAnimationFrame(d)})()}"
+            + "var city='" + city + "';function get(u){return fetch(u).then(function(r){return r.json()})}"
+            + "if(city)get('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+city).then(function(a){var c=a.results[0];"
+            + "return get('https://api.open-meteo.com/v1/forecast?current=temperature_2m,weather_code&latitude='+c.latitude+'&longitude='+c.longitude).then(function(b){"
+            + "var w=b.current.weather_code;$('m').textContent=c.name+' · '+Math.round(b.current.temperature_2m)+'°C';"
+            + "if((w>=71&&w<=77)||w==85||w==86)fall(false);else if((w>=51&&w<=67)||(w>=80&&w<=82)||w>=95)fall(true)})})"
+            + ".catch(function(){$('m').textContent='Weather unavailable, tap to change city'})</script>";
+    }
+
+    static String site(String host) {
+        String[] parts = host.split("\\.");
+        return parts.length < 2 ? host : parts[parts.length - 2] + "." + parts[parts.length - 1];
+    }
+
+    void showSettings() {
+        final SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
+        final String[] keys = {"ads", "ask"};
+        new AlertDialog.Builder(this).setTitle("Settings (" + list.size() + " domains in block list)")
+            .setMultiChoiceItems(new String[]{"Block ads and trackers", "Ask before jumping to another site"},
+                new boolean[]{on("ads", true), on("ask", false)},
+                (d, i, checked) -> prefs.edit().putBoolean(keys[i], checked).apply())
+            .setPositiveButton("Done", (d, i) -> web.reload())
+            .setNeutralButton("Update block list", (d, i) -> { loadList(true); toast("Updating, check again in a minute"); })
+            .setNegativeButton("Clear data", (d, i) -> {
+                CookieManager.getInstance().removeAllCookies(null);
+                WebStorage.getInstance().deleteAllData();
+                for (WebView t : tabs) { t.clearCache(true); t.clearHistory(); }
+                getSharedPreferences("history", MODE_PRIVATE).edit().clear().apply();
+                toast("Cookies, cache and history cleared");
+            }).show();
+    }
+
+    org.json.JSONArray history() {
+        try { return new org.json.JSONArray(getSharedPreferences("history", MODE_PRIVATE).getString("list", "[]")); }
+        catch (org.json.JSONException e) { return new org.json.JSONArray(); }
+    }
+
+    void saveHistory(String url, String title) {
+        org.json.JSONArray old = history();
+        org.json.JSONArray last = old.optJSONArray(0);
+        if (last != null && url.equals(last.optString(0))) return;
+        org.json.JSONArray fresh = new org.json.JSONArray();
+        fresh.put(new org.json.JSONArray().put(url).put(title == null || title.isEmpty() ? url : title));
+        for (int i = 0; i < old.length() && i < 199; i++) fresh.put(old.opt(i));
+        getSharedPreferences("history", MODE_PRIVATE).edit().putString("list", fresh.toString()).apply();
+    }
+
+    void showHistory() {
+        final org.json.JSONArray all = history();
+        if (all.length() == 0) { toast("No history yet"); return; }
+        String[] names = new String[all.length()];
+        for (int i = 0; i < names.length; i++) names[i] = all.optJSONArray(i).optString(1);
+        new AlertDialog.Builder(this).setTitle("History")
+            .setItems(names, (d, i) -> web.loadUrl(all.optJSONArray(i).optString(0)))
+            .setPositiveButton("Clear history", (d, i) -> getSharedPreferences("history", MODE_PRIVATE).edit().clear().apply())
+            .setNegativeButton("Close", null).show();
     }
 
     void showTabs() {
@@ -367,9 +494,23 @@ public class MainActivity extends Activity {
         m.getMenu().add("Add bookmark");
         m.getMenu().add("Bookmarks");
         m.getMenu().add("Share page");
+        m.getMenu().add("History");
+        m.getMenu().add("Downloads");
+        m.getMenu().add("Desktop site");
+        m.getMenu().add("Settings");
         m.setOnMenuItemClickListener(item -> {
             String choice = item.getTitle().toString();
             SharedPreferences marks = getSharedPreferences("bookmarks", MODE_PRIVATE);
+            if (choice.equals("Settings")) { showSettings(); return true; }
+            if (choice.equals("History")) { showHistory(); return true; }
+            if (choice.equals("Downloads")) { startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)); return true; }
+            if (choice.equals("Desktop site")) {
+                boolean desktop = web.getSettings().getUserAgentString().contains("X11");
+                web.getSettings().setUserAgentString(desktop ? null : "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36");
+                web.reload();
+                toast(desktop ? "Mobile site" : "Desktop site");
+                return true;
+            }
             if (web.getUrl() == null) return true;
             if (choice.equals("Add bookmark")) {
                 marks.edit().putString(web.getUrl(), String.valueOf(web.getTitle())).apply();
