@@ -26,8 +26,9 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        loadList();
         LinearLayout root = column();
-        int dark = 0xFF000000;
+        int dark = 0xFF07070D;
         root.setBackgroundColor(dark);
         getWindow().setStatusBarColor(dark);
         getWindow().setNavigationBarColor(dark);
@@ -42,7 +43,7 @@ public class MainActivity extends Activity {
         bar.setTextColor(0xFFFFFFFF);
         bar.setHintTextColor(0xFF9A9AAB);
         android.graphics.drawable.GradientDrawable pill = new android.graphics.drawable.GradientDrawable();
-        pill.setColor(0xFF222222);
+        pill.setColor(0xFF17172A);
         pill.setCornerRadius(100);
         bar.setBackground(pill);
         bar.setPadding(40, 24, 40, 24);
@@ -55,7 +56,7 @@ public class MainActivity extends Activity {
         button(top, "⋮", this::showMenu, false);
         root.addView(top);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFFFFFFFF));
+        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFF00E5FF));
         root.addView(progress, new LinearLayout.LayoutParams(-1, 8));
         holder = new FrameLayout(this);
         root.addView(holder, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -106,10 +107,39 @@ public class MainActivity extends Activity {
         "popads.net", "popcash.net", "propellerads.com", "adsterra.com", "criteo.com", "criteo.net",
         "pubmatic.com", "rubiconproject.com", "openx.net", "media.net", "mgid.com", "smartadserver.com"};
 
+    static volatile Set<String> list = new HashSet<>();
+
+    void loadList() {
+        new Thread(() -> {
+            java.io.File file = new java.io.File(getFilesDir(), "hosts.txt");
+            readList(file);
+            if (System.currentTimeMillis() - file.lastModified() < 7L * 86400000) return;
+            java.io.File temp = new java.io.File(getFilesDir(), "hosts.tmp");
+            try (java.io.InputStream in = new java.net.URL("https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts").openStream()) {
+                java.nio.file.Files.copy(in, temp.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                if (temp.renameTo(file)) readList(file);
+            } catch (java.io.IOException ignored) { }
+        }).start();
+    }
+
+    void readList(java.io.File file) {
+        Set<String> found = new HashSet<>();
+        try (java.io.BufferedReader in = new java.io.BufferedReader(new java.io.FileReader(file))) {
+            String line;
+            while ((line = in.readLine()) != null) {
+                String[] parts = line.split("\\s+");
+                if (parts.length > 1 && parts[0].equals("0.0.0.0") && !parts[1].equals("0.0.0.0")) found.add(parts[1]);
+            }
+            list = found;
+        } catch (java.io.IOException ignored) { }
+    }
+
     static boolean isAd(String host) {
         if (host == null) return false;
         for (String ad : ADS)
             if (host.equals(ad) || host.endsWith("." + ad)) return true;
+        for (String h = host; h.indexOf('.') > 0; h = h.substring(h.indexOf('.') + 1))
+            if (list.contains(h)) return true;
         return false;
     }
 
@@ -132,6 +162,8 @@ public class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 if (HOME.equals(r.getUrl().toString()))
                     return new WebResourceResponse("text/html", "utf-8", new java.io.ByteArrayInputStream(page().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                if ((HOME + "logo.png").equals(r.getUrl().toString()))
+                    return new WebResourceResponse("image/png", null, getResources().openRawResource(R.drawable.icon));
                 if (!r.isForMainFrame() && isAd(r.getUrl().getHost()) && blocked.incrementAndGet() > 0)
                     return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
                 return null;
@@ -209,8 +241,10 @@ public class MainActivity extends Activity {
             if (title == null || title.isEmpty()) title = "New tab";
             if (title.length() > 14) title = title.substring(0, 14) + "…";
             Button name = chip(title, v -> show(t));
-            name.setTextColor(t == web ? 0xFF000000 : 0xFFFFFFFF);
-            name.setBackgroundColor(t == web ? 0xFFFFFFFF : 0xFF222222);
+            android.graphics.drawable.GradientDrawable tab = new android.graphics.drawable.GradientDrawable();
+            tab.setColor(t == web ? 0xFF7B2FF7 : 0xFF17172A);
+            tab.setCornerRadius(100);
+            name.setBackground(tab);
             chip("×", v -> {
                 if (t == web) { closeTab(); return; }
                 tabs.remove(t);
@@ -263,9 +297,9 @@ public class MainActivity extends Activity {
     }
 
     String tile(String url, String name) {
-        String letter = name.substring(0, 1).toUpperCase();
-        return "<a href='" + android.text.TextUtils.htmlEncode(url) + "'><b>" + android.text.TextUtils.htmlEncode(letter)
-            + "</b>" + android.text.TextUtils.htmlEncode(name) + "</a>";
+        String host = Uri.parse(url).getHost();
+        return "<a class='a' href='" + android.text.TextUtils.htmlEncode(url) + "'><i><img src='https://www.google.com/s2/favicons?sz=128&domain="
+            + Uri.encode(host == null ? "" : host) + "'></i>" + android.text.TextUtils.htmlEncode(name) + "</a>";
     }
 
     String page() {
@@ -277,29 +311,32 @@ public class MainActivity extends Activity {
         tiles.append(tile("https://www.wikipedia.org", "Wikipedia"));
         for (Map.Entry<String, ?> e : getSharedPreferences("sites", MODE_PRIVATE).getAll().entrySet())
             tiles.append(tile(e.getKey(), String.valueOf(e.getValue())));
-        tiles.append("<a href='" + HOME + "add'><b>+</b>Add</a>");
+        tiles.append("<a class='a' href='" + HOME + "add'><i>+</i>Add</a>");
         return "<meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>New tab</title>"
-            + "<style>body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;font-family:sans-serif;color:#fff;"
-            + "background:radial-gradient(circle at 50% 30%,#3a3a3a,#000 70%)}"
-            + "h1{font-size:64px;letter-spacing:14px;margin:8vh 0 4px}.s{color:#aaa;margin:0 0 24px}"
-            + "input{width:80vw;max-width:520px;box-sizing:border-box;padding:16px 24px;border-radius:40px;border:2px solid #fff;background:#000;color:#fff;font-size:17px}"
-            + ".g{display:flex;flex-wrap:wrap;justify-content:center;gap:16px;margin:32px 16px 12px}"
-            + ".g a{width:70px;text-align:center;font-size:12px;overflow:hidden}a{color:#fff;text-decoration:none}"
-            + "b{display:block;width:56px;height:56px;line-height:56px;margin:0 auto 8px;border-radius:50%;background:#fff;color:#000;font-size:22px}"
-            + ".q{margin:auto 16px 20px;width:85vw;max-width:560px;padding:20px;box-sizing:border-box;border:1px solid #555;border-radius:20px;background:#111}"
-            + "#t{font-size:18px}#n{text-align:right;color:#aaa;margin-top:10px}</style>"
-            + "<h1>VEB</h1><p class='s'>" + blocked.get() + " ads blocked since you opened VEB</p>"
+            + "<style>*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;"
+            + "font-family:sans-serif;color:#fff;background:radial-gradient(circle at 15% 10%,#00e5ff33,transparent 45%),radial-gradient(circle at 85% 30%,#ff2d7533,transparent 45%),#07070d}"
+            + "a{color:#fff;text-decoration:none}.logo{width:120px;height:120px;margin-top:6vh;filter:drop-shadow(0 0 24px #7b2ff7aa)}"
+            + "h2{font-weight:600;margin:14px 0 20px}form{width:86vw;max-width:560px;padding:2px;border-radius:40px;background:linear-gradient(90deg,#00e5ff,#7b2ff7,#ff2d75)}"
+            + "input{display:block;width:100%;padding:16px 24px;border:0;border-radius:40px;background:#0d0d18;color:#fff;font-size:17px;outline:0}"
+            + ".g{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin:28px 12px 14px;max-width:600px}"
+            + ".a{width:82px;padding:12px 4px;text-align:center;font-size:12px;overflow:hidden;border-radius:20px;background:#ffffff0d;border:1px solid #ffffff1a;transition:transform .15s}"
+            + ".a:active{transform:scale(.9)}i{display:block;width:48px;height:48px;margin:0 auto 8px;line-height:48px;font-style:normal;font-size:28px}i img{width:44px;height:44px;border-radius:12px}"
+            + ".s{color:#9a9ab5;font-size:13px;margin:6px}.q{margin:auto 16px 20px;width:86vw;max-width:560px;min-height:120px;padding:20px;border-radius:22px;background:#ffffff0d;border:1px solid #ffffff1a}"
+            + "#c{transition:opacity .8s,transform .8s}.h{opacity:0;transform:translateY(10px)}#t{font-size:18px;line-height:1.5}#n{text-align:right;color:#00e5ff;margin-top:10px}</style>"
+            + "<img class='logo' src='" + HOME + "logo.png'><h2 id='w'></h2>"
             + "<form action='https://www.google.com/search'><input name='q' placeholder='Search the web'></form>"
             + "<div class='g'>" + tiles + "</div><a class='s' href='" + HOME + "remove'>Remove a shortcut</a>"
-            + "<div class='q'><div id='t'></div><div id='n'></div></div>"
-            + "<script>var Q=[['The only way to do great work is to love what you do.','Steve Jobs'],"
+            + "<div class='s'>&#128737; " + blocked.get() + " ads and trackers blocked</div>"
+            + "<div class='q'><div id='c'><div id='t'></div><div id='n'></div></div></div>"
+            + "<script>var $=function(x){return document.getElementById(x)},H=new Date().getHours();"
+            + "$('w').textContent=H<5?'Up late?':H<12?'Good morning':H<17?'Good afternoon':'Good evening';"
+            + "var Q=[['The only way to do great work is to love what you do.','Steve Jobs'],"
             + "['Talk is cheap. Show me the code.','Linus Torvalds'],"
             + "['The biggest risk is not taking any risk.','Mark Zuckerberg'],"
             + "['Your most unhappy customers are your greatest source of learning.','Bill Gates'],"
             + "['If you are not embarrassed by the first version of your product, you\\u2019ve launched too late.','Reid Hoffman']];"
-            + "var i=Math.floor(Math.random()*Q.length);function f(){var q=Q[i++%Q.length];"
-            + "document.getElementById('t').textContent=q[0];document.getElementById('n').textContent='— '+q[1]}"
-            + "f();setInterval(f,30000)</script>";
+            + "var i=Math.floor(Math.random()*Q.length);function f(){var q=Q[i++%Q.length];$('t').textContent=q[0];$('n').textContent='\\u2014 '+q[1];$('c').className=''}"
+            + "f();setInterval(function(){$('c').className='h';setTimeout(f,800)},30000)</script>";
     }
 
     void showTabs() {
