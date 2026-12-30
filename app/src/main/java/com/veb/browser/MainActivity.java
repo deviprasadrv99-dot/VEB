@@ -155,6 +155,7 @@ public class MainActivity extends Activity {
         w.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 String u = r.getUrl().toString();
+                if (r.isForMainFrame() && u.startsWith(HOME + "news")) return new WebResourceResponse("text/html", "utf-8", new ByteArrayInputStream(news(r.getUrl()).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
                 if (u.equals(HOME)) return new WebResourceResponse("text/html", "utf-8", new ByteArrayInputStream(page().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
                 if (u.equals(HOME + "logo.png")) return new WebResourceResponse("image/png", null, getResources().openRawResource(R.drawable.icon));
                 return null;
@@ -162,7 +163,7 @@ public class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 String link = r.getUrl().toString();
                 if (link.startsWith(HOME)) {
-                    if (link.equals(HOME)) return false;
+                    if (link.equals(HOME) || link.startsWith(HOME + "news")) return false;
                     if (!HOME.equals(v.getUrl())) return true;
                     if (link.equals(HOME + "add")) addSite();
                     else if (link.equals(HOME + "remove")) removeSite();
@@ -450,6 +451,53 @@ public class MainActivity extends Activity {
             + Uri.encode(host) + "'></i>" + TextUtils.htmlEncode(name) + "</a>";
     }
 
+    String news(Uri u) {
+        String q = u.getQueryParameter("q"), t = u.getQueryParameter("t");
+        if (q == null || q.trim().isEmpty()) q = "World";
+        if (t == null) t = "1d";
+        Calendar past = Calendar.getInstance();
+        past.add(Calendar.DAY_OF_MONTH, -30);
+        String when = t.equals("old") ? " before:" + new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(past.getTime()) : " when:" + t;
+        StringBuilder html = new StringBuilder("<meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='refresh' content='300'><title>News</title>"
+            + "<style>body{margin:0 auto;max-width:640px;padding:16px;background:#1c2350;color:#eef1fa;font-family:sans-serif}a{color:inherit;text-decoration:none}"
+            + "input{width:100%;box-sizing:border-box;padding:14px 20px;border:0;border-radius:30px;background:#ffffff22;color:#fff;font-size:15px}"
+            + ".c{display:inline-block;margin:10px 6px 0 0;padding:8px 14px;border-radius:20px;background:#343d72;font-size:13px}.n{display:block;margin-top:12px;padding:14px;border-radius:16px;background:#ffffff12}small{display:block;margin-top:6px;color:#aab3d6}</style>");
+        String base = HOME + "news?q=" + Uri.encode(q);
+        html.append("<form action='" + HOME + "news'><input name='q' placeholder='Search news' value='" + TextUtils.htmlEncode(q) + "'></form><div><a class='c' href='" + HOME + "'>Home</a>");
+        for (String c : new String[]{"World", "India", "Sports", "Geopolitics", "Technology", "Business", "Science", "Entertainment"})
+            html.append("<a class='c' href='" + HOME + "news?q=" + c + "'>" + c + "</a>");
+        html.append("</div><div><a class='c' href='" + base + "&t=1d'>Latest</a><a class='c' href='" + base + "&t=7d'>This week</a><a class='c' href='" + base + "&t=old'>Older</a></div>");
+        try {
+            java.net.HttpURLConnection con = (java.net.HttpURLConnection) new java.net.URL("https://news.google.com/rss/search?hl=en-IN&gl=IN&ceid=IN:en&q=" + Uri.encode(q + when)).openConnection();
+            con.setConnectTimeout(8000);
+            con.setReadTimeout(8000);
+            try (java.io.InputStream in = con.getInputStream()) {
+                org.xmlpull.v1.XmlPullParser x = android.util.Xml.newPullParser();
+                x.setInput(in, null);
+                String title = "", link = "", date = "";
+                boolean item = false;
+                int count = 0;
+                while (x.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT && count < 40) {
+                    if (x.getEventType() == org.xmlpull.v1.XmlPullParser.START_TAG) {
+                        String tag = x.getName();
+                        if (tag.equals("item")) item = true;
+                        else if (item && tag.equals("title")) title = x.nextText();
+                        else if (item && tag.equals("link")) link = x.nextText();
+                        else if (item && tag.equals("pubDate")) date = x.nextText();
+                    } else if (x.getEventType() == org.xmlpull.v1.XmlPullParser.END_TAG && x.getName().equals("item")) {
+                        html.append("<a class='n' href='" + TextUtils.htmlEncode(link) + "'>" + TextUtils.htmlEncode(title) + "<small>" + TextUtils.htmlEncode(date) + "</small></a>");
+                        item = false;
+                        count++;
+                    }
+                }
+                if (count == 0) html.append("<p>No news found.</p>");
+            }
+        } catch (Exception e) {
+            html.append("<p>Couldn't load news. Check your internet and reload.</p>");
+        }
+        return html.toString();
+    }
+
     String page() {
         String city = Uri.encode(cfg.getString("city", "")).replace("'", "%27");
         StringBuilder tiles = new StringBuilder(tile("https://www.youtube.com", "YouTube") + tile("https://x.com", "X")
@@ -469,24 +517,53 @@ public class MainActivity extends Activity {
             + ".s{color:#eef0ff}.q{color:#fff}.a i{background:#d9f2ff}.a:nth-child(2n) i{background:#ffe3f1}.a:nth-child(3n) i{background:#e6ffe9;color:#222}.a i{color:#222}</style>"
             + "<img class='logo' src='" + HOME + "logo.png'><form action='" + engine() + "'><input id='in' name='q' placeholder='Search the web'></form>"
             + "<div class='g'>" + tiles + "<a class='a' href='" + HOME + "add'><i>+</i>Add</a></div><a class='s' href='" + HOME + "remove'>Remove a shortcut</a>"
-            + "<a class='s' id='m' href='" + HOME + "city'>&#10052; Tap to set your city for live weather</a><div class='q' id='q'></div><canvas id='k'></canvas>"
+            + "<a class='s' id='m' href='" + HOME + "city'>&#10052; Tap to set your city for live weather</a><div class='q' id='q'></div><canvas id='k'></canvas><div id='nb' style='position:fixed;right:10px;top:45%;z-index:9;width:58px;height:58px;line-height:58px;text-align:center;border-radius:50%;background:linear-gradient(135deg,#6fd3ff,#b79cff);color:#111536;font-weight:600;font-size:13px;box-shadow:0 6px 20px #0006;touch-action:none'>News</div>"
             + "<script>var $=function(x){return document.getElementById(x)};var Q=['Talk is cheap. Show me the code. — Linus Torvalds','The biggest risk is not taking any risk. — Mark Zuckerberg','The only way to do great work is to love what you do. — Steve Jobs','Your most unhappy customers are your greatest source of learning. — Bill Gates'];"
             + "var n=Math.floor(Math.random()*Q.length);function next(){$('q').style.opacity=0;setTimeout(function(){$('q').textContent=Q[n++%Q.length];$('q').style.opacity=1},500)}next();setInterval(next,30000);$('q').onclick=next;"
-            + "function fx(mode,day){var k=$('k'),g=k.getContext('2d'),W=k.width=innerWidth,H=k.height=innerHeight,P=[],pile=[],t=0;for(var j=0;j<130;j++)P.push([Math.random()*W,Math.random()*H,Math.random()*2+1]);"
-            + "function wipe(e){var b=$('in').getBoundingClientRect(),x=e.touches[0].clientX,y=e.touches[0].clientY;if(y>b.top-45&&y<b.top+25)for(var c=Math.floor((x-30)/4);c<=(x+30)/4;c++)pile[c]=0}"
-            + "addEventListener('touchstart',wipe);addEventListener('touchmove',wipe);"
-            + "(function d(){g.clearRect(0,0,W,H);t++;var b=$('in').getBoundingClientRect(),r=mode=='rain',sn=mode=='snow';"
-            + "if(mode=='clear'&&day){var q=g.createRadialGradient(W,0,0,W,0,W*.8);q.addColorStop(0,'rgba(255,205,90,'+(.55+.08*Math.sin(t/40))+')');q.addColorStop(1,'rgba(255,205,90,0)');g.fillStyle=q;g.fillRect(0,0,W,H)}"
-            + "else if(mode=='clear'){g.fillStyle='#fff';P.forEach(function(p,j){g.globalAlpha=.4+.4*Math.sin(t/30+j);g.fillRect(p[0],p[1]/2,p[2],p[2])});g.globalAlpha=1}"
-            + "else if(mode=='cloudy'){g.fillStyle='#ffffff0a';P.slice(0,18).forEach(function(p){p[0]=(p[0]+p[2]*.2)%(W+200);g.beginPath();g.arc(p[0]-100,p[1]*.5,40+p[2]*25,0,7);g.fill()})}"
-            + "else{g.fillStyle=r?'#bfe4ffcc':'#fff';P.forEach(function(p){var old=p[1];p[1]+=r?p[2]*5+4:p[2]*.7;if(sn)p[0]+=Math.sin(p[1]/30)*.5;"
-            + "var hit=p[0]>b.left+20&&p[0]<b.right-20&&old<b.top&&p[1]>=b.top;if(hit){if(r)g.fillRect(p[0]-4,b.top-3,9,2);else{var c=Math.floor(p[0]/4);for(var o=-2;o<3;o++)pile[c+o]=Math.min((pile[c+o]||0)+1.4-Math.abs(o)*.4,22)}}"
-            + "if(hit||p[1]>H){p[1]=-9;p[0]=Math.random()*W}if(r)g.fillRect(p[0],p[1],1,p[2]*7);else{g.beginPath();g.arc(p[0],p[1],p[2]+.5,0,7);g.fill()}});"
-            + "pile.forEach(function(h,c){if(h>.5)g.fillRect(c*4,b.top-h+3,5,h)})}requestAnimationFrame(d)})()}"
-            + "var city='" + city + "',on=" + cfg.getBoolean("effects", true) + ";function get(u){return fetch(u).then(function(r){return r.json()})}"
-            + "var cold=/\\b(srinagar|kashmir|gulmarg|pahalgam|sonamarg|leh|ladakh|manali|shimla|auli|sikkim|antarctica|iceland|greenland|siberia|alaska|canada|russia|norway|finland|switzerland)\\b/i.test(decodeURIComponent(city));"
-            + "if(cold){$('m').textContent=decodeURIComponent(city)+' · snow scene';if(on)fx('snow',0)}else if(city)get('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+city).then(function(a){var c=a.results[0];return get('https://api.open-meteo.com/v1/forecast?current=temperature_2m,weather_code,is_day&latitude='+c.latitude+'&longitude='+c.longitude).then(function(x){"
-            + "var v=x.current,w=v.weather_code,mode=(w>=71&&w<=77)||w==85||w==86?'snow':w>=51?'rain':w<=1?'clear':'cloudy';$('m').textContent=c.name+' · '+Math.round(v.temperature_2m)+'°C · '+(mode=='clear'?(v.is_day?'sunny':'clear night'):mode);if(on)fx(mode,v.is_day)})}).catch(function(){$('m').textContent='Weather unavailable. Tap to change city'})</script>";
+            + "var HOME='" + HOME + "',city='" + city + "',on=" + cfg.getBoolean("effects", true) + ";\n"
+            + "var S=localStorage,nb=$('nb'),sx,sy,ox,oy,moved;\n"
+            + "if(S.nx){nb.style.left=Math.min(+S.nx,innerWidth-60)+'px';nb.style.top=Math.min(+S.ny,innerHeight-60)+'px';nb.style.right='auto'}\n"
+            + "nb.ontouchstart=function(e){var t=e.touches[0],r=nb.getBoundingClientRect();sx=t.clientX;sy=t.clientY;ox=r.left;oy=r.top;moved=0};\n"
+            + "nb.ontouchmove=function(e){e.preventDefault();var t=e.touches[0],x=t.clientX-sx,y=t.clientY-sy;if(Math.abs(x)+Math.abs(y)>8)moved=1;if(!moved)return;\n"
+            + "nb.style.right='auto';nb.style.left=(S.nx=Math.max(0,Math.min(innerWidth-60,ox+x)))+'px';nb.style.top=(S.ny=Math.max(0,Math.min(innerHeight-60,oy+y)))+'px'};\n"
+            + "nb.onclick=function(){if(!moved)location.href=HOME+'news'};\n"
+            + "function fx(mode,ph){var k=$('k'),g=k.getContext('2d'),W=k.width=innerWidth,H=k.height=innerHeight,t=0,P=[],pile=[],splash=[];\n"
+            + "for(var j=0;j<150;j++)P.push({x:Math.random()*W,y:Math.random()*H,z:.3+Math.random()*.7});\n"
+            + "function glow(x,y,r,c,a){var q=g.createRadialGradient(x,y,0,x,y,r);q.addColorStop(0,'rgba('+c+','+a+')');q.addColorStop(1,'rgba('+c+',0)');g.fillStyle=q;g.fillRect(x-r,y-r,r*2,r*2)}\n"
+            + "var cloud=document.createElement('canvas');cloud.width=320;cloud.height=160;var c=cloud.getContext('2d');\n"
+            + "[[80,100,55],[140,75,70],[210,90,62],[250,110,45],[150,110,60]].forEach(function(p){var q=c.createRadialGradient(p[0]-12,p[1]-22,4,p[0],p[1],p[2]);q.addColorStop(0,'rgba(255,255,255,.9)');q.addColorStop(.7,'rgba(190,200,235,.55)');q.addColorStop(1,'rgba(150,160,210,0)');c.fillStyle=q;c.beginPath();c.arc(p[0],p[1],p[2],0,7);c.fill()});\n"
+            + "function wipe(e){var b=$('in').getBoundingClientRect(),x=e.touches[0].clientX,y=e.touches[0].clientY;if(y<b.top-60||y>b.top+25)return;\n"
+            + "for(var i=0;i<pile.length;i++){var d=Math.abs(b.left+i*6-x);if(d<45)pile[i]*=d/45*.7}\n"
+            + "for(var n=0;n<3;n++)splash.push({x:x,y:b.top-6,vx:Math.random()*4-2,vy:-Math.random()*3,a:1})}\n"
+            + "addEventListener('touchstart',wipe);addEventListener('touchmove',wipe);\n"
+            + "function sky(){var clear=mode=='clear'||mode=='cloudy';\n"
+            + "if(ph=='morning'){glow(W*.85,H*.12,W*.9,'255,190,120',.55);glow(W*.85,H*.12,50,'255,245,200',1);g.save();g.translate(W*.85,H*.12);g.rotate(t/600);g.fillStyle='rgba(255,225,160,.07)';for(var i=0;i<10;i++){g.rotate(Math.PI/5);g.beginPath();g.moveTo(0,0);g.lineTo(W,-35);g.lineTo(W,35);g.fill()}g.restore()}\n"
+            + "else if(ph=='day'){glow(W*.85,H*.08,W*.6,'255,220,110',.4);glow(W*.85,H*.08,45,'255,250,210',1)}\n"
+            + "else if(ph=='evening'){glow(W*.5,H,W*1.1,'255,110,70',.65);glow(W*.12,H*.22,W*.6,'255,120,150',.35);glow(W*.12,H*.22,40,'255,190,110',1)}\n"
+            + "else{if(clear)P.forEach(function(p,j){if(j%2)return;g.fillStyle='rgba(255,255,255,'+(.4+.4*Math.sin(t/30+j))+')';g.fillRect(p.x,p.y*.6,p.z*2,p.z*2)});glow(W*.84,H*.1,90,'200,215,255',.35);glow(W*.84,H*.1,26,'245,248,255',1)}}\n"
+            + "(function d(){g.clearRect(0,0,W,H);t++;sky();var b=$('in').getBoundingClientRect(),n=Math.floor(b.width/6);\n"
+            + "if(mode!='clear')for(var i=0;i<6;i++){var z=.6+(i%3)*.3,x=(i*W/4+t*z*.3)%(W+320*z)-320*z;g.globalAlpha=mode=='cloudy'?.55:.3;g.drawImage(cloud,x,(i%3)*55-20,320*z,160*z)}g.globalAlpha=1;\n"
+            + "if(mode=='rain'){g.lineCap='round';P.forEach(function(p){var old=p.y;p.y+=8+p.z*12;p.x-=p.z*1.5;g.strokeStyle='rgba(190,225,255,'+p.z*.75+')';g.lineWidth=p.z*2;g.beginPath();g.moveTo(p.x,p.y);g.lineTo(p.x+p.z*3,p.y-p.z*22);g.stroke();\n"
+            + "var hit=p.z>.6&&p.x>b.left+20&&p.x<b.right-20&&old<b.top&&p.y>=b.top;if(hit)splash.push({x:p.x,y:b.top,r:1,a:.9});if(hit||p.y>H){p.y=-20;p.x=Math.random()*W}})}\n"
+            + "if(mode=='snow'){P.forEach(function(p){var old=p.y,r=p.z*p.z*5+1;p.y+=.4+p.z*1.6;p.x+=Math.sin(t/40+p.z*20)*p.z*.7;glow(p.x,p.y,r*1.8,'255,255,255',p.z);\n"
+            + "if(p.z>.5&&p.x>b.left+18&&p.x<b.right-18&&old<b.top&&p.y>=b.top){var m=Math.floor((p.x-b.left)/6);for(var o=-4;o<5;o++){var q=m+o;if(q>2&&q<n-2)pile[q]=Math.min((pile[q]||0)+(5-Math.abs(o))*.22,26)}p.y=-9;p.x=Math.random()*W}if(p.y>H){p.y=-9;p.x=Math.random()*W}});\n"
+            + "for(var i=1;i<n;i++)pile[i]=((pile[i-1]||0)+(pile[i]||0)*4+(pile[i+1]||0))/6;\n"
+            + "var q=g.createLinearGradient(0,b.top-26,0,b.top+6);q.addColorStop(0,'#fff');q.addColorStop(1,'#a9c4ee');g.fillStyle=q;g.shadowColor='rgba(10,20,60,.5)';g.shadowBlur=8;g.shadowOffsetY=4;g.beginPath();g.moveTo(b.left+12,b.top+4);\n"
+            + "for(var i=2;i<n-2;i++){var x=b.left+i*6;g.quadraticCurveTo(x,b.top+3-(pile[i]||0),x+3,b.top+3-((pile[i]||0)+(pile[i+1]||0))/2)}g.lineTo(b.right-12,b.top+4);g.fill();g.shadowBlur=0;g.shadowOffsetY=0}\n"
+            + "splash=splash.filter(function(s){s.a-=.04;if(s.a<=0)return false;if(s.r){s.r+=.8;g.strokeStyle='rgba(200,230,255,'+s.a+')';g.lineWidth=1;g.beginPath();g.ellipse(s.x,s.y,s.r*1.6,s.r*.5,0,0,7);g.stroke()}else{s.x+=s.vx;s.y+=s.vy;s.vy+=.15;glow(s.x,s.y,5,'255,255,255',s.a)}return true});\n"
+            + "requestAnimationFrame(d)})()}\n"
+            + "function get(u){return fetch(u).then(function(r){return r.json()})}\n"
+            + "var name=decodeURIComponent(city).trim(),key=name.toLowerCase();\n"
+            + "var cold=/\\b(srinagar|kashmir|gulmarg|pahalgam|sonamarg|leh|ladakh|manali|shimla|auli|sikkim|antarctica|iceland|greenland|siberia|alaska)\\b/i.test(name);\n"
+            + "var LAND={africa:[2,21],asia:[34,100],europe:[50,15],'north america':[45,-100],'south america':[-15,-60],australia:[-25,134],oceania:[-22,140],antarctica:[-78,0]};\n"
+            + "function mins(s){return +s.slice(11,13)*60+ +s.slice(14,16)}\n"
+            + "if(city){var place=LAND[key]?Promise.resolve({name:name,latitude:LAND[key][0],longitude:LAND[key][1]}):get('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+city).then(function(a){return a.results[0]});\n"
+            + "place.then(function(p){return get('https://api.open-meteo.com/v1/forecast?current=temperature_2m,weather_code,is_day&daily=sunrise,sunset&timezone=auto&latitude='+p.latitude+'&longitude='+p.longitude).then(function(x){\n"
+            + "var v=x.current,w=v.weather_code,now=mins(v.time),up=mins(x.daily.sunrise[0]),down=mins(x.daily.sunset[0]);\n"
+            + "var ph=now>=up-30&&now<up+150?'morning':now>=down-120&&now<=down+45?'evening':v.is_day?'day':'night';\n"
+            + "var mode=cold||(w>=71&&w<=77)||w==85||w==86?'snow':w>=51?'rain':w<=1?'clear':'cloudy';\n"
+            + "$('m').textContent=p.name+' · '+Math.round(v.temperature_2m)+'°C · '+(cold?'snow scene':mode)+' · '+ph+' · '+v.time.slice(11);if(on)fx(mode,ph)})}).catch(function(){$('m').textContent='Weather unavailable. Tap to change place';if(on&&cold)fx('snow','night')})}\n"
+            + "</script>\n";
     }
 
     void share(String text) {
