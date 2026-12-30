@@ -34,6 +34,7 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         cfg = getSharedPreferences("settings", MODE_PRIVATE);
         bold = Typeface.create("sans-serif", Typeface.NORMAL);
+        loadList();
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(0);
@@ -90,6 +91,7 @@ public class MainActivity extends Activity {
         setContentView(root);
         Uri link = getIntent().getData();
         newTab(link != null ? link.toString() : HOME);
+        loadAds();
     }
 
     LinearLayout column() {
@@ -156,6 +158,8 @@ public class MainActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 String u = r.getUrl().toString();
                 if (r.isForMainFrame() && u.startsWith(HOME + "news")) return new WebResourceResponse("text/html", "utf-8", new ByteArrayInputStream(news(r.getUrl()).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                if (!r.isForMainFrame() && cfg.getBoolean("ads", true) && isAd(r.getUrl().getHost())) return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                if (!r.isForMainFrame() && isAd(r.getUrl().getHost())) return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                 if (u.equals(HOME)) return new WebResourceResponse("text/html", "utf-8", new ByteArrayInputStream(page().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
                 if (u.equals(HOME + "logo.png")) return new WebResourceResponse("image/png", null, getResources().openRawResource(R.drawable.icon));
                 return null;
@@ -172,7 +176,7 @@ public class MainActivity extends Activity {
                     return true;
                 }
                 String scheme = r.getUrl().getScheme();
-                if ("http".equals(scheme) || "https".equals(scheme)) return false;
+                if ("http".equals(scheme) || "https".equals(scheme)) return isAd(r.getUrl().getHost());
                 if ("tel".equals(scheme) || "mailto".equals(scheme) || "upi".equals(scheme)) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); }
                     catch (ActivityNotFoundException e) { toast("No app can open this link"); }
@@ -236,6 +240,8 @@ public class MainActivity extends Activity {
         web = w;
         holder.removeAllViews();
         holder.addView(w);
+        for (WebView other : tabs) if (other != w) other.onPause();
+        w.onResume();
         bar.clearFocus();
         address(w.getUrl());
         progress.setVisibility(View.INVISIBLE);
@@ -391,6 +397,11 @@ public class MainActivity extends Activity {
         choose(box, "engine", "Search engine", new String[]{"Google", "Bing", "DuckDuckGo"}, new int[]{0, 1, 2}, 0);
         choose(box, "text", "Text size", new String[]{"Small", "Normal", "Large", "Huge"}, new int[]{85, 100, 120, 145}, 100);
         toggle(box, "private", false, "Private (no history)");
+        toggle(box, "ads", true, "Block website ads");
+        label(box, new TextView(this), "Time zone").setOnClickListener(v -> {
+            String[] zones = {"Asia/Kolkata", "Asia/Dubai", "Europe/London", "America/New_York", "America/Los_Angeles", "Asia/Tokyo", "Australia/Sydney", "UTC"};
+            new AlertDialog.Builder(this).setTitle("Time zone").setItems(zones, (d, i) -> { cfg.edit().putString("zone", zones[i]).apply(); web.reload(); }).show();
+        });
         toggle(box, "desktop", false, "Desktop site");
         toggle(box, "zoom", false, "Pinch to zoom");
         toggle(box, "js", true, "JavaScript");
@@ -398,7 +409,9 @@ public class MainActivity extends Activity {
         toggle(box, "cookies", true, "Allow cookies");
         toggle(box, "third", false, "Third-party cookies");
         toggle(box, "safe", true, "Safe browsing");
-        toggle(box, "effects", true, "Weather effects");
+        toggle(box, "effects", true, "Rain and snow effects");
+        toggle(box, "ads", true, "Block ads on websites");
+        choose(box, "tz", "Time zone", ZONE_NAMES, new int[]{0, 1, 2, 3, 4, 5}, 0);
         label(box, new TextView(this), "Set weather city").setOnClickListener(v -> askCity());
         label(box, new TextView(this), "Clear browsing data").setOnClickListener(v -> {
             CookieManager.getInstance().removeAllCookies(null);
@@ -451,51 +464,130 @@ public class MainActivity extends Activity {
             + Uri.encode(host) + "'></i>" + TextUtils.htmlEncode(name) + "</a>";
     }
 
+    static final String[] ZONES = {"Asia/Kolkata", "Asia/Dubai", "Europe/London", "America/New_York", "Asia/Tokyo", "Australia/Sydney"};
+    static final String[] ZONE_NAMES = {"IST", "Dubai", "London", "New York", "Tokyo", "Sydney"};
+    static volatile Set<String> adHosts = new HashSet<>(Arrays.asList("doubleclick.net", "googlesyndication.com", "googleadservices.com", "amazon-adsystem.com", "adnxs.com", "taboola.com", "outbrain.com", "popads.net", "propellerads.com"));
+
+    boolean isAd(String host) {
+        for (String h = host; h != null && h.indexOf('.') > 0; h = h.substring(h.indexOf('.') + 1))
+            if (adHosts.contains(h)) return true;
+        return false;
+    }
+
+    void loadAds() {
+        new Thread(() -> {
+            java.io.File file = new java.io.File(getFilesDir(), "hosts.txt");
+            try {
+                if (System.currentTimeMillis() - file.lastModified() > 7L * 86400000) {
+                    java.io.File temp = new java.io.File(getFilesDir(), "hosts.tmp");
+                    try (java.io.InputStream in = new java.net.URL("https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts").openStream()) {
+                        java.nio.file.Files.copy(in, temp.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        temp.renameTo(file);
+                    }
+                }
+            } catch (java.io.IOException ignored) { }
+            try (java.io.BufferedReader in = new java.io.BufferedReader(new java.io.FileReader(file))) {
+                Set<String> found = new HashSet<>(adHosts);
+                String line;
+                while ((line = in.readLine()) != null)
+                    if (line.startsWith("0.0.0.0 ")) found.add(line.substring(8).trim());
+                adHosts = found;
+            } catch (java.io.IOException ignored) { }
+        }).start();
+    }
+
+    String zone() { return cfg.getString("zone", "Asia/Kolkata"); }
+
+    String when(String date) {
+        try {
+            java.text.SimpleDateFormat out = new java.text.SimpleDateFormat("dd MMM, hh:mm a", Locale.US);
+            out.setTimeZone(java.util.TimeZone.getTimeZone(zone()));
+            String label = zone().equals("Asia/Kolkata") ? " IST" : " " + zone().substring(zone().indexOf('/') + 1);
+            return out.format(new java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).parse(date)) + label;
+        } catch (java.text.ParseException e) { return date; }
+    }
+
     String news(Uri u) {
         String q = u.getQueryParameter("q"), t = u.getQueryParameter("t");
         if (q == null || q.trim().isEmpty()) q = "World";
-        if (t == null) t = "1d";
-        Calendar past = Calendar.getInstance();
-        past.add(Calendar.DAY_OF_MONTH, -30);
-        String when = t.equals("old") ? " before:" + new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(past.getTime()) : " when:" + t;
+        if (t == null) t = "7";
         StringBuilder html = new StringBuilder("<meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='refresh' content='300'><title>News</title>"
-            + "<style>body{margin:0 auto;max-width:640px;padding:16px;background:#1c2350;color:#eef1fa;font-family:sans-serif}a{color:inherit;text-decoration:none}"
-            + "input{width:100%;box-sizing:border-box;padding:14px 20px;border:0;border-radius:30px;background:#ffffff22;color:#fff;font-size:15px}"
-            + ".c{display:inline-block;margin:10px 6px 0 0;padding:8px 14px;border-radius:20px;background:#343d72;font-size:13px}.n{display:block;margin-top:12px;padding:14px;border-radius:16px;background:#ffffff12}small{display:block;margin-top:6px;color:#aab3d6}</style>");
+            + "<style>body{margin:0 auto;max-width:720px;padding:16px;background:linear-gradient(180deg,#0b1026,#1c2350) fixed;color:#eef1fa;font-family:sans-serif}a{color:inherit;text-decoration:none}h1{font-family:serif;margin:6px 0 14px}"
+            + "input{width:100%;box-sizing:border-box;padding:15px 22px;border:1px solid #ffffff30;border-radius:30px;background:#ffffff14;color:#fff;font-size:15px}.r{white-space:nowrap;overflow-x:auto;margin-top:10px}"
+            + ".c{display:inline-block;margin-right:8px;padding:9px 16px;border-radius:20px;background:#ffffff14;font-size:13px}.on{background:linear-gradient(90deg,#6fd3ff,#b79cff);color:#111536}"
+            + ".n{display:block;margin-top:16px;border-radius:20px;overflow:hidden;background:#ffffff10;box-shadow:0 8px 24px #0005}.n:active{transform:scale(.98)}.n img{width:100%;height:200px;object-fit:cover;display:block}.n div{padding:14px 16px;font-size:16px;line-height:1.4}small{display:block;margin-top:8px;color:#9fd8ff;font-size:12px}</style>");
         String base = HOME + "news?q=" + Uri.encode(q);
-        html.append("<form action='" + HOME + "news'><input name='q' placeholder='Search news' value='" + TextUtils.htmlEncode(q) + "'></form><div><a class='c' href='" + HOME + "'>Home</a>");
+        html.append("<h1>VEB News</h1><form action='" + HOME + "news'><input name='q' placeholder='Search news' value='" + TextUtils.htmlEncode(q) + "'></form><div class='r'><a class='c' href='" + HOME + "'>Home</a>");
         for (String c : new String[]{"World", "India", "Sports", "Geopolitics", "Technology", "Business", "Science", "Entertainment"})
-            html.append("<a class='c' href='" + HOME + "news?q=" + c + "'>" + c + "</a>");
-        html.append("</div><div><a class='c' href='" + base + "&t=1d'>Latest</a><a class='c' href='" + base + "&t=7d'>This week</a><a class='c' href='" + base + "&t=old'>Older</a></div>");
+            html.append("<a class='c" + (c.equals(q) ? " on" : "") + "' href='" + HOME + "news?q=" + c + "'>" + c + "</a>");
+        html.append("</div><div class='r'>");
+        for (String[] r : new String[][]{{"7", "Latest"}, {"8", "This week"}, {"9", "This month"}})
+            html.append("<a class='c" + (r[0].equals(t) ? " on" : "") + "' href='" + base + "&t=" + r[0] + "'>" + r[1] + "</a>");
+        html.append("</div>");
         try {
-            java.net.HttpURLConnection con = (java.net.HttpURLConnection) new java.net.URL("https://news.google.com/rss/search?hl=en-IN&gl=IN&ceid=IN:en&q=" + Uri.encode(q + when)).openConnection();
+            java.net.HttpURLConnection con = (java.net.HttpURLConnection) new java.net.URL("https://www.bing.com/news/search?format=rss&q=" + Uri.encode(q) + "&qft=" + Uri.encode("interval=\"" + t + "\"")).openConnection();
             con.setConnectTimeout(8000);
             con.setReadTimeout(8000);
             try (java.io.InputStream in = con.getInputStream()) {
                 org.xmlpull.v1.XmlPullParser x = android.util.Xml.newPullParser();
                 x.setInput(in, null);
-                String title = "", link = "", date = "";
+                String title = "", link = "", date = "", image = "", source = "";
                 boolean item = false;
                 int count = 0;
-                while (x.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT && count < 40) {
+                while (x.next() != org.xmlpull.v1.XmlPullParser.END_DOCUMENT && count < 30) {
                     if (x.getEventType() == org.xmlpull.v1.XmlPullParser.START_TAG) {
                         String tag = x.getName();
-                        if (tag.equals("item")) item = true;
+                        if (tag.equals("item")) { item = true; image = ""; source = ""; date = ""; }
                         else if (item && tag.equals("title")) title = x.nextText();
                         else if (item && tag.equals("link")) link = x.nextText();
                         else if (item && tag.equals("pubDate")) date = x.nextText();
+                        else if (item && tag.endsWith("Source")) source = x.nextText();
+                        else if (item && tag.endsWith("Image")) image = x.nextText();
                     } else if (x.getEventType() == org.xmlpull.v1.XmlPullParser.END_TAG && x.getName().equals("item")) {
-                        html.append("<a class='n' href='" + TextUtils.htmlEncode(link) + "'>" + TextUtils.htmlEncode(title) + "<small>" + TextUtils.htmlEncode(date) + "</small></a>");
+                        String photo = image.isEmpty() ? "" : "<img loading='lazy' src='" + TextUtils.htmlEncode(image.replaceFirst("^http:", "https:") + "&w=700&h=400&c=14") + "'>";
+                        html.append("<a class='n' href='" + TextUtils.htmlEncode(link.replaceFirst("^http:", "https:")) + "'>" + photo + "<div>" + TextUtils.htmlEncode(title) + "<small>" + TextUtils.htmlEncode(source) + " · " + TextUtils.htmlEncode(when(date)) + "</small></div></a>");
                         item = false;
                         count++;
                     }
                 }
-                if (count == 0) html.append("<p>No news found.</p>");
+                if (count == 0) html.append("<p>No news found. Try another time range.</p>");
             }
         } catch (Exception e) {
             html.append("<p>Couldn't load news. Check your internet and reload.</p>");
         }
         return html.toString();
+    }
+
+    static volatile Set<String> ads = new HashSet<>();
+
+    void loadList() {
+        new Thread(() -> {
+            java.io.File file = new java.io.File(getFilesDir(), "hosts.txt");
+            readList(file);
+            if (System.currentTimeMillis() - file.lastModified() < 604800000L) return;
+            java.io.File temp = new java.io.File(getFilesDir(), "hosts.tmp");
+            try (java.io.InputStream in = new java.net.URL("https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts").openStream()) {
+                java.nio.file.Files.copy(in, temp.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                if (temp.renameTo(file)) readList(file);
+            } catch (java.io.IOException ignored) { }
+        }).start();
+    }
+
+    void readList(java.io.File file) {
+        Set<String> found = new HashSet<>();
+        try (java.io.BufferedReader in = new java.io.BufferedReader(new java.io.FileReader(file))) {
+            String line;
+            while ((line = in.readLine()) != null)
+                if (line.startsWith("0.0.0.0 ")) found.add(line.substring(8).trim().split(" ")[0]);
+            ads = found;
+        } catch (java.io.IOException ignored) { }
+    }
+
+    boolean isAd(String host) {
+        if (host == null || !cfg.getBoolean("ads", true)) return false;
+        for (String h = host; h.indexOf('.') > 0; h = h.substring(h.indexOf('.') + 1))
+            if (ads.contains(h)) return true;
+        return false;
     }
 
     String page() {
@@ -514,13 +606,13 @@ public class MainActivity extends Activity {
             + "i{display:flex;align-items:center;justify-content:center;width:54px;height:54px;margin:0 auto 10px;border-radius:50%;background:#ffffff14;font-style:normal;font-size:24px}i img{width:30px;height:30px;border-radius:8px}"
             + ".s{font-size:12px;color:#aab3d6;margin:8px}#m{padding:8px 16px;border-radius:20px;background:#ffffff10;color:#eef1fa}canvas{position:fixed;left:0;top:0;pointer-events:none}"
             + ".q{margin:auto 24px 20px;max-width:520px;text-align:center;font:italic 400 14px 'Source Serif 4',serif;color:#cfd6f5;transition:opacity .5s}body{background:linear-gradient(180deg,#232b63,#4b4f9e 55%,#8f7cc4)}input{background:#ffffff2e}input::placeholder{color:#e6e9ff}"
-            + ".s{color:#eef0ff}.q{color:#fff}.a i{background:#d9f2ff}.a:nth-child(2n) i{background:#ffe3f1}.a:nth-child(3n) i{background:#e6ffe9;color:#222}.a i{color:#222}</style>"
+            + ".s{color:#eef0ff}.q{color:#fff}.a i{background:#ffffffe6;color:#222}.a,.s,#m{text-shadow:0 1px 3px #0007}</style>"
             + "<img class='logo' src='" + HOME + "logo.png'><form action='" + engine() + "'><input id='in' name='q' placeholder='Search the web'></form>"
             + "<div class='g'>" + tiles + "<a class='a' href='" + HOME + "add'><i>+</i>Add</a></div><a class='s' href='" + HOME + "remove'>Remove a shortcut</a>"
-            + "<a class='s' id='m' href='" + HOME + "city'>&#10052; Tap to set your city for live weather</a><div class='q' id='q'></div><canvas id='k'></canvas><div id='nb' style='position:fixed;right:10px;top:45%;z-index:9;width:58px;height:58px;line-height:58px;text-align:center;border-radius:50%;background:linear-gradient(135deg,#6fd3ff,#b79cff);color:#111536;font-weight:600;font-size:13px;box-shadow:0 6px 20px #0006;touch-action:none'>News</div>"
+            + "<a class='s' id='m' href='" + HOME + "city'>&#10052; Tap to set your city for live weather</a><div class='q' id='q'></div><canvas id='k'></canvas><div id='nb' style='position:fixed;right:14px;bottom:90px;z-index:9;width:58px;height:58px;line-height:58px;text-align:center;border-radius:50%;background:linear-gradient(135deg,#6fd3ff,#b79cff);color:#111536;font-weight:600;font-size:13px;box-shadow:0 6px 20px #0006;touch-action:none'>News</div>"
             + "<script>var $=function(x){return document.getElementById(x)};var Q=['Talk is cheap. Show me the code. — Linus Torvalds','The biggest risk is not taking any risk. — Mark Zuckerberg','The only way to do great work is to love what you do. — Steve Jobs','Your most unhappy customers are your greatest source of learning. — Bill Gates'];"
             + "var n=Math.floor(Math.random()*Q.length);function next(){$('q').style.opacity=0;setTimeout(function(){$('q').textContent=Q[n++%Q.length];$('q').style.opacity=1},500)}next();setInterval(next,30000);$('q').onclick=next;"
-            + "var HOME='" + HOME + "',city='" + city + "',on=" + cfg.getBoolean("effects", true) + ";\n"
+            + "var HOME='" + HOME + "',TZ='" + zone() + "',city='" + city + "',on=" + cfg.getBoolean("effects", true) + ";\n"
             + "var S=localStorage,nb=$('nb'),sx,sy,ox,oy,moved;\n"
             + "if(S.nx){nb.style.left=Math.min(+S.nx,innerWidth-60)+'px';nb.style.top=Math.min(+S.ny,innerHeight-60)+'px';nb.style.right='auto'}\n"
             + "nb.ontouchstart=function(e){var t=e.touches[0],r=nb.getBoundingClientRect();sx=t.clientX;sy=t.clientY;ox=r.left;oy=r.top;moved=0};\n"
@@ -528,7 +620,8 @@ public class MainActivity extends Activity {
             + "nb.style.right='auto';nb.style.left=(S.nx=Math.max(0,Math.min(innerWidth-60,ox+x)))+'px';nb.style.top=(S.ny=Math.max(0,Math.min(innerHeight-60,oy+y)))+'px'};\n"
             + "nb.onclick=function(){if(!moved)location.href=HOME+'news'};\n"
             + "function fx(mode,ph){var k=$('k'),g=k.getContext('2d'),W=k.width=innerWidth,H=k.height=innerHeight,t=0,P=[],pile=[],splash=[];\n"
-            + "for(var j=0;j<150;j++)P.push({x:Math.random()*W,y:Math.random()*H,z:.3+Math.random()*.7});\n"
+            + "k.style.width='100vw';k.style.height='100vh';for(var j=0;j<120;j++)P.push({x:Math.random()*W,y:Math.random()*H,z:.3+Math.random()*.7});\n"
+            + "var flake=document.createElement('canvas');flake.width=flake.height=32;var f=flake.getContext('2d'),fq=f.createRadialGradient(13,12,1,16,16,16);fq.addColorStop(0,'#fff');fq.addColorStop(.55,'rgba(235,243,255,.85)');fq.addColorStop(1,'rgba(200,220,255,0)');f.fillStyle=fq;f.fillRect(0,0,32,32);\n"
             + "function glow(x,y,r,c,a){var q=g.createRadialGradient(x,y,0,x,y,r);q.addColorStop(0,'rgba('+c+','+a+')');q.addColorStop(1,'rgba('+c+',0)');g.fillStyle=q;g.fillRect(x-r,y-r,r*2,r*2)}\n"
             + "var cloud=document.createElement('canvas');cloud.width=320;cloud.height=160;var c=cloud.getContext('2d');\n"
             + "[[80,100,55],[140,75,70],[210,90,62],[250,110,45],[150,110,60]].forEach(function(p){var q=c.createRadialGradient(p[0]-12,p[1]-22,4,p[0],p[1],p[2]);q.addColorStop(0,'rgba(255,255,255,.9)');q.addColorStop(.7,'rgba(190,200,235,.55)');q.addColorStop(1,'rgba(150,160,210,0)');c.fillStyle=q;c.beginPath();c.arc(p[0],p[1],p[2],0,7);c.fill()});\n"
@@ -536,16 +629,16 @@ public class MainActivity extends Activity {
             + "for(var i=0;i<pile.length;i++){var d=Math.abs(b.left+i*6-x);if(d<45)pile[i]*=d/45*.7}\n"
             + "for(var n=0;n<3;n++)splash.push({x:x,y:b.top-6,vx:Math.random()*4-2,vy:-Math.random()*3,a:1})}\n"
             + "addEventListener('touchstart',wipe);addEventListener('touchmove',wipe);\n"
-            + "function sky(){var clear=mode=='clear'||mode=='cloudy';\n"
-            + "if(ph=='morning'){glow(W*.85,H*.12,W*.9,'255,190,120',.55);glow(W*.85,H*.12,50,'255,245,200',1);g.save();g.translate(W*.85,H*.12);g.rotate(t/600);g.fillStyle='rgba(255,225,160,.07)';for(var i=0;i<10;i++){g.rotate(Math.PI/5);g.beginPath();g.moveTo(0,0);g.lineTo(W,-35);g.lineTo(W,35);g.fill()}g.restore()}\n"
-            + "else if(ph=='day'){glow(W*.85,H*.08,W*.6,'255,220,110',.4);glow(W*.85,H*.08,45,'255,250,210',1)}\n"
-            + "else if(ph=='evening'){glow(W*.5,H,W*1.1,'255,110,70',.65);glow(W*.12,H*.22,W*.6,'255,120,150',.35);glow(W*.12,H*.22,40,'255,190,110',1)}\n"
-            + "else{if(clear)P.forEach(function(p,j){if(j%2)return;g.fillStyle='rgba(255,255,255,'+(.4+.4*Math.sin(t/30+j))+')';g.fillRect(p.x,p.y*.6,p.z*2,p.z*2)});glow(W*.84,H*.1,90,'200,215,255',.35);glow(W*.84,H*.1,26,'245,248,255',1)}}\n"
-            + "(function d(){g.clearRect(0,0,W,H);t++;sky();var b=$('in').getBoundingClientRect(),n=Math.floor(b.width/6);\n"
-            + "if(mode!='clear')for(var i=0;i<6;i++){var z=.6+(i%3)*.3,x=(i*W/4+t*z*.3)%(W+320*z)-320*z;g.globalAlpha=mode=='cloudy'?.55:.3;g.drawImage(cloud,x,(i%3)*55-20,320*z,160*z)}g.globalAlpha=1;\n"
+            + "var night=ph=='night',sunny=mode=='clear'&&!night;\n"
+            + "var bg=mode=='snow'?(night?'#0b1530,#2b4472':'#3d5a8a,#9db8dc'):mode=='rain'?'#141b2e,#3f4f6d':mode=='cloudy'?(night?'#121a33,#333f61':'#4c6088,#97a8c8'):night?'#050a1f,#1d2857':'#1f6fd1,#8ecbff';\n"
+            + "document.body.style.background='linear-gradient(180deg,'+bg+')';document.body.style.backgroundAttachment='fixed';\n"
+            + "function sky(){if(sunny){var x=W*.84,y=H*.1;g.save();g.translate(x,y);g.rotate(t/500);g.fillStyle='rgba(255,246,205,.09)';for(var i=0;i<12;i++){g.rotate(Math.PI/6);g.beginPath();g.moveTo(0,0);g.lineTo(W*1.2,-40);g.lineTo(W*1.2,40);g.fill()}g.restore();glow(x,y,150,'255,230,140',.7);glow(x,y,42,'255,252,225',1)}\n"
+            + "else if(night&&mode=='clear'){P.forEach(function(p,j){if(j%2)return;g.fillStyle='rgba(255,255,255,'+(.4+.4*Math.sin(t/30+j))+')';g.fillRect(p.x,p.y*.6,p.z*2,p.z*2)});glow(W*.84,H*.1,90,'200,215,255',.35);glow(W*.84,H*.1,26,'245,248,255',1)}}\n"
+            + "(function d(){if(k.width!=innerWidth||k.height!=innerHeight){W=k.width=innerWidth;H=k.height=innerHeight}g.clearRect(0,0,W,H);t++;sky();var b=$('in').getBoundingClientRect(),n=Math.floor(b.width/6);\n"
+            + "if(mode=='cloudy'||mode=='rain'||sunny)for(var i=0;i<6;i++){var z=.6+(i%3)*.3,x=(i*W/4+t*z*.3)%(W+320*z)-320*z;g.globalAlpha=mode=='cloudy'?.7:mode=='rain'?.3:.55;g.drawImage(cloud,x,(i%3)*55-20,320*z,160*z)}g.globalAlpha=1;\n"
             + "if(mode=='rain'){g.lineCap='round';P.forEach(function(p){var old=p.y;p.y+=8+p.z*12;p.x-=p.z*1.5;g.strokeStyle='rgba(190,225,255,'+p.z*.75+')';g.lineWidth=p.z*2;g.beginPath();g.moveTo(p.x,p.y);g.lineTo(p.x+p.z*3,p.y-p.z*22);g.stroke();\n"
             + "var hit=p.z>.6&&p.x>b.left+20&&p.x<b.right-20&&old<b.top&&p.y>=b.top;if(hit)splash.push({x:p.x,y:b.top,r:1,a:.9});if(hit||p.y>H){p.y=-20;p.x=Math.random()*W}})}\n"
-            + "if(mode=='snow'){P.forEach(function(p){var old=p.y,r=p.z*p.z*5+1;p.y+=.4+p.z*1.6;p.x+=Math.sin(t/40+p.z*20)*p.z*.7;glow(p.x,p.y,r*1.8,'255,255,255',p.z);\n"
+            + "if(mode=='snow'){P.forEach(function(p){var old=p.y,r=p.z*p.z*5+1;p.y+=.4+p.z*1.6;p.x+=Math.sin(t/40+p.z*20)*p.z*.7;g.globalAlpha=p.z;g.drawImage(flake,p.x-r,p.y-r,r*2.4,r*2.4);g.globalAlpha=1;\n"
             + "if(p.z>.5&&p.x>b.left+18&&p.x<b.right-18&&old<b.top&&p.y>=b.top){var m=Math.floor((p.x-b.left)/6);for(var o=-4;o<5;o++){var q=m+o;if(q>2&&q<n-2)pile[q]=Math.min((pile[q]||0)+(5-Math.abs(o))*.22,26)}p.y=-9;p.x=Math.random()*W}if(p.y>H){p.y=-9;p.x=Math.random()*W}});\n"
             + "for(var i=1;i<n;i++)pile[i]=((pile[i-1]||0)+(pile[i]||0)*4+(pile[i+1]||0))/6;\n"
             + "var q=g.createLinearGradient(0,b.top-26,0,b.top+6);q.addColorStop(0,'#fff');q.addColorStop(1,'#a9c4ee');g.fillStyle=q;g.shadowColor='rgba(10,20,60,.5)';g.shadowBlur=8;g.shadowOffsetY=4;g.beginPath();g.moveTo(b.left+12,b.top+4);\n"
@@ -562,7 +655,7 @@ public class MainActivity extends Activity {
             + "var v=x.current,w=v.weather_code,now=mins(v.time),up=mins(x.daily.sunrise[0]),down=mins(x.daily.sunset[0]);\n"
             + "var ph=now>=up-30&&now<up+150?'morning':now>=down-120&&now<=down+45?'evening':v.is_day?'day':'night';\n"
             + "var mode=cold||(w>=71&&w<=77)||w==85||w==86?'snow':w>=51?'rain':w<=1?'clear':'cloudy';\n"
-            + "$('m').textContent=p.name+' · '+Math.round(v.temperature_2m)+'°C · '+(cold?'snow scene':mode)+' · '+ph+' · '+v.time.slice(11);if(on)fx(mode,ph)})}).catch(function(){$('m').textContent='Weather unavailable. Tap to change place';if(on&&cold)fx('snow','night')})}\n"
+            + "$('m').textContent=p.name+' · '+Math.round(v.temperature_2m)+'°C · '+(cold?'snow scene':mode)+' · '+ph+' · '+new Date().toLocaleTimeString('en-IN',{timeZone:TZ,hour:'2-digit',minute:'2-digit'})+' '+(TZ=='Asia/Kolkata'?'IST':TZ.split('/').pop());if(on)fx(mode,ph)})}).catch(function(){$('m').textContent='Weather unavailable. Tap to change place';if(on&&cold)fx('snow','night')})}\n"
             + "</script>\n";
     }
 
