@@ -10,6 +10,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
       - run: mkdir -p app/src/main/res/drawable-nodpi && mv app/src/main/res/drawable/icon.png app/src/main/res/drawable-nodpi/
+      - run: |
+          cd app/src/main
+          mkdir -p res/values res/values-v31
+          BASE='<item name="android:windowBackground">@android:color/black</item>'
+          SPLASH='<item name="android:windowSplashScreenBackground">@android:color/black</item><item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>'
+          HEAD='<resources><style name="VEB" parent="@android:style/Theme.DeviceDefault.NoActionBar">'
+          echo "$HEAD$BASE</style></resources>" > res/values/veb.xml
+          echo "$HEAD$BASE$SPLASH</style></resources>" > res/values-v31/veb.xml
+          sed -i 's|@android:style/Theme.DeviceDefault.Light.NoActionBar|@style/VEB|' AndroidManifest.xml
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with: { name: VEB-apk, path: app/build/outputs/apk/debug/app-debug.apk }
