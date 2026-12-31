@@ -27,6 +27,7 @@ public class MainActivity extends Activity {
     SharedPreferences cfg;
     ValueCallback<Uri[]> upload;
     Typeface bold;
+    LinearLayout top, bottom;
     View full;
     WebChromeClient.CustomViewCallback fullDone;
 
@@ -45,7 +46,7 @@ public class MainActivity extends Activity {
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.addView(strip);
         root.addView(scroll);
-        LinearLayout top = new LinearLayout(this);
+        top = new LinearLayout(this);
         bar = new EditText(this);
         bar.setSingleLine();
         bar.setTypeface(bold);
@@ -73,7 +74,7 @@ public class MainActivity extends Activity {
         root.addView(progress, new LinearLayout.LayoutParams(-1, 8));
         holder = new FrameLayout(this);
         root.addView(holder, new LinearLayout.LayoutParams(-1, 0, 1));
-        LinearLayout bottom = new LinearLayout(this);
+        bottom = new LinearLayout(this);
         String[] icons = {"◀", "▶", "⌂", "⟳", "＋"};
         for (int i = 0; i < icons.length; i++) {
             final int n = i;
@@ -98,14 +99,14 @@ public class MainActivity extends Activity {
         if (android.provider.Settings.Global.getFloat(getContentResolver(), android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f) return;
         final Intro view = new Intro(this);
         ((ViewGroup) getWindow().getDecorView()).addView(view, new ViewGroup.LayoutParams(-1, -1));
-        android.animation.ValueAnimator run = android.animation.ValueAnimator.ofFloat(0f, 3.8f);
-        run.setDuration(3800);
+        android.animation.ValueAnimator run = android.animation.ValueAnimator.ofFloat(0f, 4.4f);
+        run.setDuration(4400);
         run.setInterpolator(new android.view.animation.LinearInterpolator());
         run.addUpdateListener(a -> {
             view.time = (Float) a.getAnimatedValue();
-            view.setAlpha(Math.min(1f, (3.8f - view.time) / 0.5f));
+            view.setAlpha(Math.min(1f, (4.4f - view.time) / 0.5f));
             view.invalidate();
-            if (view.time >= 3.8f) ((ViewGroup) getWindow().getDecorView()).removeView(view);
+            if (view.time >= 4.4f) ((ViewGroup) getWindow().getDecorView()).removeView(view);
         });
         view.setOnClickListener(v -> run.end());
         run.start();
@@ -113,105 +114,99 @@ public class MainActivity extends Activity {
     }
 
     void chime() {
-        int rate = 22050;
-        short[] wave = new short[rate * 3];
-        for (int i = 0; i < wave.length; i++) {
-            double t = (double) i / rate;
-            double envelope = Math.min(1, t / 0.9) * Math.exp(-Math.max(0, t - 1.4) * 2.2);
-            double tone = Math.sin(2 * Math.PI * 196 * t) + Math.sin(2 * Math.PI * 293.66 * t) + 0.6 * Math.sin(2 * Math.PI * 587.33 * t);
-            wave[i] = (short) (tone * envelope * 2500);
-        }
-        android.media.AudioTrack track = new android.media.AudioTrack.Builder()
-            .setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).build())
-            .setAudioFormat(new android.media.AudioFormat.Builder().setSampleRate(rate).setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
-            .setTransferMode(android.media.AudioTrack.MODE_STATIC)
-            .setBufferSizeInBytes(wave.length * 2).build();
-        track.write(wave, 0, wave.length);
-        track.play();
-        new Handler(Looper.getMainLooper()).postDelayed(track::release, 3500);
+        new Thread(() -> {
+            int rate = 44100;
+            short[] wave = new short[rate * 4];
+            Random noise = new Random(3);
+            double low = 0;
+            for (int i = 0; i < wave.length; i++) {
+                double t = (double) i / rate;
+                double swell = Math.min(1, t / 1.6) * Math.exp(-Math.max(0, t - 2.4) * 2.4);
+                double pad = Math.sin(2 * Math.PI * 73.4 * t) + 0.6 * Math.sin(2 * Math.PI * 110 * t) + 0.3 * Math.sin(2 * Math.PI * 220.4 * t);
+                low += (0.01 + 0.12 * Math.min(1, t / 2.2)) * (noise.nextDouble() * 2 - 1 - low);
+                double whoosh = low * Math.exp(-Math.pow((t - 1.8) / 0.55, 2)) * 2.2;
+                double b = t - 2.3;
+                double bell = b < 0 ? 0 : Math.min(1, b * 200) * Math.exp(-b * 2.6) * (Math.sin(2 * Math.PI * 587.33 * b) + 0.7 * Math.sin(2 * Math.PI * 880 * b) + 0.4 * Math.sin(2 * Math.PI * 1174.66 * b));
+                double out = (pad * swell * 0.22 + whoosh * 0.35 + bell * 0.22) * Math.min(1, (4 - t) * 3);
+                wave[i] = (short) (Math.max(-1, Math.min(1, out)) * 20000);
+            }
+            android.media.AudioTrack track = new android.media.AudioTrack.Builder()
+                .setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).build())
+                .setAudioFormat(new android.media.AudioFormat.Builder().setSampleRate(rate).setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
+                .setTransferMode(android.media.AudioTrack.MODE_STATIC)
+                .setBufferSizeInBytes(wave.length * 2).build();
+            track.write(wave, 0, wave.length);
+            track.play();
+            new Handler(Looper.getMainLooper()).postDelayed(track::release, 4500);
+        }).start();
     }
 
     class Intro extends View {
         float time;
         final android.graphics.Paint paint = new android.graphics.Paint(3);
         final android.graphics.Bitmap logo = android.graphics.BitmapFactory.decodeResource(getResources(), R.drawable.logo);
-        final float[][] stars = new float[70][3];
 
-        Intro(Context context) {
-            super(context);
-            Random random = new Random(7);
-            for (float[] star : stars) {
-                star[0] = random.nextFloat();
-                star[1] = random.nextFloat();
-                star[2] = 1 + random.nextFloat() * 2;
-            }
-        }
+        Intro(Context context) { super(context); }
 
         float ease(float from, float length) {
             float p = Math.max(0, Math.min(1, (time - from) / length));
-            return p * p * (3 - 2 * p);
+            return p * p * p * (p * (p * 6 - 15) + 10);
         }
 
-        void glow(android.graphics.Canvas c, float x, float y, float radius, int color) {
-            paint.setShader(new android.graphics.RadialGradient(x, y, radius, color, color & 0x00FFFFFF, android.graphics.Shader.TileMode.CLAMP));
-            c.drawCircle(x, y, radius, paint);
-            paint.setShader(null);
+        android.graphics.Path ring(android.graphics.RectF box, float sweep) {
+            float x = box.left + box.width() * 0.511f, y = box.top + box.height() * 0.389f, w = box.width();
+            android.graphics.RectF outer = new android.graphics.RectF(x - w * 0.48f, y - w * 0.14f, x + w * 0.48f, y + w * 0.14f);
+            android.graphics.RectF inner = new android.graphics.RectF(x - w * 0.375f, y - w * 0.042f, x + w * 0.375f, y + w * 0.042f);
+            android.graphics.Path path = new android.graphics.Path();
+            path.arcTo(outer, 0, sweep);
+            path.arcTo(inner, sweep, -sweep);
+            path.close();
+            android.graphics.Matrix turn = new android.graphics.Matrix();
+            turn.setRotate(-21, x, y);
+            path.transform(turn);
+            return path;
         }
 
         @Override protected void onDraw(android.graphics.Canvas c) {
-            float w = getWidth(), h = getHeight(), size = Math.min(w, h) * 0.62f;
-            c.drawColor(0xFF03050D);
-            paint.setAlpha((int) (255 * ease(0.1f, 1f)));
-            glow(c, w * 0.3f, h * 0.35f, w * 0.8f, 0x55176BFF);
-            glow(c, w * 0.75f, h * 0.6f, w * 0.7f, 0x44873CFF);
-            paint.setColor(0xFFF3F6FF);
-            for (float[] star : stars) {
-                paint.setAlpha((int) (ease(0.3f, 1f) * (120 + 100 * Math.sin(time * 2 + star[0] * 30))));
-                c.drawCircle(star[0] * w, star[1] * h, star[2], paint);
-            }
-            paint.setAlpha(255);
+            float w = getWidth(), h = getHeight(), size = Math.min(w, h) * 0.7f;
+            c.drawColor(0xFF000000);
             float height = size * logo.getHeight() / logo.getWidth();
             float left = (w - size) / 2, top = h * 0.45f - height / 2;
-            android.graphics.RectF orbit = new android.graphics.RectF(left - size * 0.08f, top + height * 0.22f, left + size * 1.08f, top + height * 0.52f);
-            float spin = ease(0.5f, 1.2f);
-            paint.setStyle(android.graphics.Paint.Style.STROKE);
-            paint.setStrokeWidth(3);
-            paint.setColor(0xFF36D9FF);
-            paint.setAlpha((int) (170 * spin * (1 - ease(1.5f, 0.6f))));
+            android.graphics.RectF box = new android.graphics.RectF(left, top, left + size, top + height);
+            android.graphics.RectF upper = new android.graphics.RectF(left, top, left + size, top + height * 0.69f);
+            float sweep = 359.9f * ease(0.9f, 1.8f);
             c.save();
-            c.rotate(-20, orbit.centerX(), orbit.centerY());
-            c.drawArc(orbit, 0, 360 * spin, false, paint);
+            c.clipRect(upper);
+            c.clipOutPath(ring(box, 359.9f));
+            paint.setAlpha((int) (255 * ease(0.2f, 1.2f)));
+            c.drawBitmap(logo, null, box, paint);
             c.restore();
-            paint.setStyle(android.graphics.Paint.Style.FILL);
-            int split = (int) (logo.getHeight() * 0.69f);
-            float cut = top + height * 0.69f;
-            paint.setAlpha((int) (255 * ease(1.1f, 0.8f)));
-            c.drawBitmap(logo, new android.graphics.Rect(0, 0, logo.getWidth(), split), new android.graphics.RectF(left, top, left + size, cut), paint);
-            paint.setAlpha((int) (255 * ease(1.9f, 0.6f)));
-            c.drawBitmap(logo, new android.graphics.Rect(0, split, logo.getWidth(), logo.getHeight()), new android.graphics.RectF(left, cut, left + size, top + height), paint);
-            paint.setAlpha(255);
-            float sweep = ease(2.0f, 0.9f);
-            if (sweep > 0 && sweep < 1) {
-                int layer = c.saveLayer(left, top, left + size, top + height, null);
-                c.drawBitmap(logo, null, new android.graphics.RectF(left, top, left + size, top + height), paint);
-                float x = left - size * 0.3f + size * 1.6f * sweep;
-                paint.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_ATOP));
-                paint.setShader(new android.graphics.LinearGradient(x - size * 0.15f, top, x + size * 0.15f, top + height * 0.3f,
-                    new int[]{0x00FFFFFF, 0x66FFFFFF, 0x00FFFFFF}, null, android.graphics.Shader.TileMode.CLAMP));
-                c.drawRect(left, top, left + size, top + height, paint);
-                paint.setShader(null);
-                paint.setXfermode(null);
-                c.restoreToCount(layer);
+            if (sweep > 1) {
+                c.save();
+                c.clipPath(ring(box, sweep));
+                paint.setAlpha(255);
+                c.drawBitmap(logo, null, box, paint);
+                c.restore();
             }
-            float spark = (float) Math.sin(Math.PI * ease(2.1f, 1f));
-            glow(c, left + size * 0.755f, top + height * 0.19f, 1 + size * 0.09f * spark, 0xCCF3F6FF);
+            paint.setAlpha((int) (255 * ease(2.5f, 0.6f)));
+            c.drawBitmap(logo, null, box, paint);
+            if (time > 0.9f && time < 2.8f) {
+                float x = left + size * 0.511f, y = top + height * 0.389f;
+                double a = Math.toRadians(sweep), tilt = Math.toRadians(-21);
+                double px = Math.cos(a) * size * 0.43, py = Math.sin(a) * size * 0.09;
+                float cx = (float) (x + px * Math.cos(tilt) - py * Math.sin(tilt));
+                float cy = (float) (y + px * Math.sin(tilt) + py * Math.cos(tilt));
+                paint.setAlpha(255);
+                paint.setShader(new android.graphics.RadialGradient(cx, cy, size * 0.08f, 0xFFF3F6FF, 0x00176BFF, android.graphics.Shader.TileMode.CLAMP));
+                c.drawCircle(cx, cy, size * 0.08f, paint);
+                paint.setShader(null);
+            }
             paint.setTextAlign(android.graphics.Paint.Align.CENTER);
-            paint.setTextSize(size * 0.055f);
+            paint.setTextSize(size * 0.05f);
             paint.setLetterSpacing(0.35f);
             paint.setColor(0xFFC9D5F5);
-            paint.setAlpha((int) (255 * ease(2.4f, 0.6f)));
-            c.drawText("BEYOND THE WEB.", w / 2, top + height + size * 0.12f, paint);
-            paint.setAlpha(255);
+            paint.setAlpha((int) (255 * ease(3f, 0.6f)));
+            c.drawText("BEYOND THE WEB.", w / 2, top + height + size * 0.09f, paint);
         }
     }
 
@@ -255,6 +250,9 @@ public class MainActivity extends Activity {
     }
 
     void address(String u) {
+        int chrome = u == null || u.equals(HOME) ? View.GONE : View.VISIBLE;
+        top.setVisibility(chrome);
+        bottom.setVisibility(chrome);
         bar.setHint(cfg.getBoolean("private", false) ? "Private: history off" : "Search or type URL");
         if (!bar.hasFocus()) bar.setText(u == null || u.startsWith(HOME) ? "" : String.valueOf(Uri.parse(u).getHost()).replaceFirst("^(www|m)\\.", ""));
     }
@@ -289,7 +287,12 @@ public class MainActivity extends Activity {
                 if (link.startsWith(HOME)) {
                     if (link.equals(HOME) || link.startsWith(HOME + "news")) return false;
                     if (!HOME.equals(v.getUrl())) return true;
-                    if (link.equals(HOME + "add")) addSite();
+                    if (link.equals(HOME + "m/new")) newTab(HOME);
+                    else if (link.equals(HOME + "m/bookmarks")) pick("Bookmarks", getSharedPreferences("bookmarks", MODE_PRIVATE));
+                    else if (link.equals(HOME + "m/history")) showHistory();
+                    else if (link.equals(HOME + "m/downloads")) startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
+                    else if (link.equals(HOME + "m/settings")) showSettings();
+                    else if (link.equals(HOME + "add")) addSite();
                     else if (link.equals(HOME + "remove")) removeSite();
                     else if (link.equals(HOME + "city")) askCity();
                     else if (link.startsWith(HOME + "share")) share(r.getUrl().getQueryParameter("q"));
@@ -687,71 +690,41 @@ public class MainActivity extends Activity {
     String page() {
         String city = Uri.encode(cfg.getString("city", "")).replace("'", "%27");
         StringBuilder tiles = new StringBuilder(tile("https://www.youtube.com", "YouTube") + tile("https://x.com", "X")
-            + tile("https://www.instagram.com", "Instagram") + tile("https://github.com", "GitHub") + tile("https://www.wikipedia.org", "Wikipedia"));
+            + tile("https://www.instagram.com", "Instagram") + tile("https://github.com", "GitHub"));
         for (Map.Entry<String, ?> e : getSharedPreferences("sites", MODE_PRIVATE).getAll().entrySet())
             tiles.append(tile(e.getKey(), String.valueOf(e.getValue())));
-        return "<meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>New tab</title>"
-            + "<link rel='stylesheet' href='https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=Source+Serif+4:ital,wght@0,400;1,400&display=swap'>"
-            + "<style>*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;font-family:Inter,sans-serif;color:#eef1fa;"
-            + "background:radial-gradient(1px 1px at 20px 30px,#fff,transparent),radial-gradient(1px 1px at 90px 120px,#ffffff99,transparent),radial-gradient(1.5px 1.5px at 160px 70px,#ffffffcc,transparent),linear-gradient(180deg,#0b1026,#1b2450 60%,#2a2f66);background-size:210px 190px,170px 230px,260px 210px,100% 100%}"
-            + "a{color:inherit;text-decoration:none}.logo{width:96px;height:96px;margin-top:9vh;border-radius:22px;box-shadow:0 0 50px #7fb8ff55}"
-            + "form{width:84vw;max-width:520px;margin:40px 0 0}input{width:100%;padding:17px 26px;border:1px solid #ffffff30;border-radius:40px;background:#ffffff12;color:#fff;font:400 16px Inter,sans-serif;outline:0}input:focus{border-color:#8fd3ff}"
-            + ".g{display:flex;flex-wrap:wrap;justify-content:center;gap:26px 14px;margin:44px 16px 20px;max-width:520px}.a{width:72px;text-align:center;font-size:12px;overflow:hidden;transition:transform .15s}.a:active{transform:scale(.9)}"
-            + "i{display:flex;align-items:center;justify-content:center;width:54px;height:54px;margin:0 auto 10px;border-radius:50%;background:#ffffff14;font-style:normal;font-size:24px}i img{width:30px;height:30px;border-radius:8px}"
-            + ".s{font-size:12px;color:#aab3d6;margin:8px}#m{padding:8px 16px;border-radius:20px;background:#ffffff10;color:#eef1fa}canvas{position:fixed;left:0;top:0;pointer-events:none}"
-            + ".q{margin:auto 24px 20px;max-width:520px;text-align:center;font:italic 400 14px 'Source Serif 4',serif;color:#cfd6f5;transition:opacity .5s}body{background:linear-gradient(180deg,#232b63,#4b4f9e 55%,#8f7cc4)}input{background:#ffffff2e}input::placeholder{color:#e6e9ff}"
-            + ".s{color:#eef0ff}.q{color:#fff}.a i{background:#ffffffe6;color:#222}.a,.s,#m{text-shadow:0 1px 3px #0007}body{background:radial-gradient(circle at 50% 18%,#354bff33,transparent 55%),linear-gradient(180deg,#03050d,#080d25)}.logo{width:150px;height:auto;border-radius:0;box-shadow:none}"
-            + ".tag{letter-spacing:5px;font-size:11px;color:#c9d5f5;margin-top:4px}</style>"
-            + "<img class='logo' src='" + HOME + "logo.png'><div class='tag'>BEYOND THE WEB.</div><form action='" + engine() + "'><input id='in' name='q' placeholder='Search the web'></form>"
-            + "<div class='g'>" + tiles + "<a class='a' href='" + HOME + "add'><i>+</i>Add</a></div><a class='s' href='" + HOME + "remove'>Remove a shortcut</a>"
-            + "<a class='s' id='m' href='" + HOME + "city'>&#10052; Tap to set your city for live weather</a><div class='q' id='q'></div><canvas id='k'></canvas><div id='nb' style='position:fixed;right:14px;bottom:90px;z-index:9;width:58px;height:58px;line-height:58px;text-align:center;border-radius:50%;background:linear-gradient(135deg,#6fd3ff,#b79cff);color:#111536;font-weight:600;font-size:13px;box-shadow:0 6px 20px #0006;touch-action:none'>News</div>"
-            + "<script>var $=function(x){return document.getElementById(x)};var Q=['Talk is cheap. Show me the code. — Linus Torvalds','The biggest risk is not taking any risk. — Mark Zuckerberg','The only way to do great work is to love what you do. — Steve Jobs','Your most unhappy customers are your greatest source of learning. — Bill Gates'];"
-            + "var n=Math.floor(Math.random()*Q.length);function next(){$('q').style.opacity=0;setTimeout(function(){$('q').textContent=Q[n++%Q.length];$('q').style.opacity=1},500)}next();setInterval(next,30000);$('q').onclick=next;"
-            + "var HOME='" + HOME + "',TZ='" + zone() + "',city='" + city + "',on=" + cfg.getBoolean("effects", true) + ";\n"
-            + "var S=localStorage,nb=$('nb'),sx,sy,ox,oy,moved;\n"
-            + "if(S.nx){nb.style.left=Math.min(+S.nx,innerWidth-60)+'px';nb.style.top=Math.min(+S.ny,innerHeight-60)+'px';nb.style.right='auto'}\n"
-            + "nb.ontouchstart=function(e){var t=e.touches[0],r=nb.getBoundingClientRect();sx=t.clientX;sy=t.clientY;ox=r.left;oy=r.top;moved=0};\n"
-            + "nb.ontouchmove=function(e){e.preventDefault();var t=e.touches[0],x=t.clientX-sx,y=t.clientY-sy;if(Math.abs(x)+Math.abs(y)>8)moved=1;if(!moved)return;\n"
-            + "nb.style.right='auto';nb.style.left=(S.nx=Math.max(0,Math.min(innerWidth-60,ox+x)))+'px';nb.style.top=(S.ny=Math.max(0,Math.min(innerHeight-60,oy+y)))+'px'};\n"
-            + "nb.onclick=function(){if(!moved)location.href=HOME+'news'};\n"
-            + "function fx(mode,ph){var k=$('k'),g=k.getContext('2d'),W=k.width=innerWidth,H=k.height=innerHeight,t=0,P=[],pile=[],splash=[];\n"
-            + "k.style.width='100vw';k.style.height='100vh';for(var j=0;j<120;j++)P.push({x:Math.random()*W,y:Math.random()*H,z:.3+Math.random()*.7});\n"
-            + "var flake=document.createElement('canvas');flake.width=flake.height=32;var f=flake.getContext('2d'),fq=f.createRadialGradient(13,12,1,16,16,16);fq.addColorStop(0,'#fff');fq.addColorStop(.55,'rgba(235,243,255,.85)');fq.addColorStop(1,'rgba(200,220,255,0)');f.fillStyle=fq;f.fillRect(0,0,32,32);\n"
-            + "function glow(x,y,r,c,a){var q=g.createRadialGradient(x,y,0,x,y,r);q.addColorStop(0,'rgba('+c+','+a+')');q.addColorStop(1,'rgba('+c+',0)');g.fillStyle=q;g.fillRect(x-r,y-r,r*2,r*2)}\n"
-            + "var cloud=document.createElement('canvas');cloud.width=320;cloud.height=160;var c=cloud.getContext('2d');\n"
-            + "[[80,100,55],[140,75,70],[210,90,62],[250,110,45],[150,110,60]].forEach(function(p){var q=c.createRadialGradient(p[0]-12,p[1]-22,4,p[0],p[1],p[2]);q.addColorStop(0,'rgba(255,255,255,.9)');q.addColorStop(.7,'rgba(190,200,235,.55)');q.addColorStop(1,'rgba(150,160,210,0)');c.fillStyle=q;c.beginPath();c.arc(p[0],p[1],p[2],0,7);c.fill()});\n"
-            + "function wipe(e){var b=$('in').getBoundingClientRect(),x=e.touches[0].clientX,y=e.touches[0].clientY;if(y<b.top-60||y>b.top+25)return;\n"
-            + "for(var i=0;i<pile.length;i++){var d=Math.abs(b.left+i*6-x);if(d<45)pile[i]*=d/45*.7}\n"
-            + "for(var n=0;n<3;n++)splash.push({x:x,y:b.top-6,vx:Math.random()*4-2,vy:-Math.random()*3,a:1})}\n"
-            + "addEventListener('touchstart',wipe);addEventListener('touchmove',wipe);\n"
-            + "var night=ph=='night',sunny=mode=='clear'&&!night;\n"
-            + "var bg=mode=='snow'?(night?'#0b1530,#2b4472':'#3d5a8a,#9db8dc'):mode=='rain'?'#141b2e,#3f4f6d':mode=='cloudy'?(night?'#121a33,#333f61':'#4c6088,#97a8c8'):night?'#050a1f,#1d2857':'#1f6fd1,#8ecbff';\n"
-            + "document.body.style.background='linear-gradient(180deg,'+bg+')';document.body.style.backgroundAttachment='fixed';\n"
-            + "function sky(){if(sunny){var x=W*.84,y=H*.1;g.save();g.translate(x,y);g.rotate(t/500);g.fillStyle='rgba(255,246,205,.09)';for(var i=0;i<12;i++){g.rotate(Math.PI/6);g.beginPath();g.moveTo(0,0);g.lineTo(W*1.2,-40);g.lineTo(W*1.2,40);g.fill()}g.restore();glow(x,y,150,'255,230,140',.7);glow(x,y,42,'255,252,225',1)}\n"
-            + "else if(night&&mode=='clear'){P.forEach(function(p,j){if(j%2)return;g.fillStyle='rgba(255,255,255,'+(.4+.4*Math.sin(t/30+j))+')';g.fillRect(p.x,p.y*.6,p.z*2,p.z*2)});glow(W*.84,H*.1,90,'200,215,255',.35);glow(W*.84,H*.1,26,'245,248,255',1)}}\n"
-            + "(function d(){if(k.width!=innerWidth||k.height!=innerHeight){W=k.width=innerWidth;H=k.height=innerHeight}g.clearRect(0,0,W,H);t++;sky();var b=$('in').getBoundingClientRect(),n=Math.floor(b.width/6);\n"
-            + "if(mode=='cloudy'||mode=='rain'||sunny)for(var i=0;i<6;i++){var z=.6+(i%3)*.3,x=(i*W/4+t*z*.3)%(W+320*z)-320*z;g.globalAlpha=mode=='cloudy'?.7:mode=='rain'?.3:.55;g.drawImage(cloud,x,(i%3)*55-20,320*z,160*z)}g.globalAlpha=1;\n"
-            + "if(mode=='rain'){g.lineCap='round';P.forEach(function(p){var old=p.y;p.y+=8+p.z*12;p.x-=p.z*1.5;g.strokeStyle='rgba(190,225,255,'+p.z*.75+')';g.lineWidth=p.z*2;g.beginPath();g.moveTo(p.x,p.y);g.lineTo(p.x+p.z*3,p.y-p.z*22);g.stroke();\n"
-            + "var hit=p.z>.6&&p.x>b.left+20&&p.x<b.right-20&&old<b.top&&p.y>=b.top;if(hit)splash.push({x:p.x,y:b.top,r:1,a:.9});if(hit||p.y>H){p.y=-20;p.x=Math.random()*W}})}\n"
-            + "if(mode=='snow'){P.forEach(function(p){var old=p.y,r=p.z*p.z*5+1;p.y+=.4+p.z*1.6;p.x+=Math.sin(t/40+p.z*20)*p.z*.7;g.globalAlpha=p.z;g.drawImage(flake,p.x-r,p.y-r,r*2.4,r*2.4);g.globalAlpha=1;\n"
-            + "if(p.z>.5&&p.x>b.left+18&&p.x<b.right-18&&old<b.top&&p.y>=b.top){var m=Math.floor((p.x-b.left)/6);for(var o=-4;o<5;o++){var q=m+o;if(q>2&&q<n-2)pile[q]=Math.min((pile[q]||0)+(5-Math.abs(o))*.22,26)}p.y=-9;p.x=Math.random()*W}if(p.y>H){p.y=-9;p.x=Math.random()*W}});\n"
-            + "for(var i=1;i<n;i++)pile[i]=((pile[i-1]||0)+(pile[i]||0)*4+(pile[i+1]||0))/6;\n"
-            + "var q=g.createLinearGradient(0,b.top-26,0,b.top+6);q.addColorStop(0,'#fff');q.addColorStop(1,'#a9c4ee');g.fillStyle=q;g.shadowColor='rgba(10,20,60,.5)';g.shadowBlur=8;g.shadowOffsetY=4;g.beginPath();g.moveTo(b.left+12,b.top+4);\n"
-            + "for(var i=2;i<n-2;i++){var x=b.left+i*6;g.quadraticCurveTo(x,b.top+3-(pile[i]||0),x+3,b.top+3-((pile[i]||0)+(pile[i+1]||0))/2)}g.lineTo(b.right-12,b.top+4);g.fill();g.shadowBlur=0;g.shadowOffsetY=0}\n"
-            + "splash=splash.filter(function(s){s.a-=.04;if(s.a<=0)return false;if(s.r){s.r+=.8;g.strokeStyle='rgba(200,230,255,'+s.a+')';g.lineWidth=1;g.beginPath();g.ellipse(s.x,s.y,s.r*1.6,s.r*.5,0,0,7);g.stroke()}else{s.x+=s.vx;s.y+=s.vy;s.vy+=.15;glow(s.x,s.y,5,'255,255,255',s.a)}return true});\n"
-            + "requestAnimationFrame(d)})()}\n"
+        String html = ""
+            + "<meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>New tab</title>\n"
+            + "<style>*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}body{margin:0;height:100vh;overflow:hidden;background:#000;color:#f3f6ff;font-family:sans-serif;text-shadow:0 1px 6px #000}a{color:inherit;text-decoration:none}\n"
+            + ".w{position:fixed;left:0;top:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 2s}\n"
+            + "header{position:fixed;left:0;right:0;top:0;display:flex;align-items:center;gap:18px;padding:18px 22px;font-size:20px;z-index:2}\n"
+            + "#d{position:fixed;left:0;top:0;bottom:0;width:270px;background:#000;padding:22px 12px;transform:translateX(-100%);transition:transform .25s;z-index:4;text-shadow:none}#d.o{transform:none}\n"
+            + "#d a{display:block;padding:15px 22px;border-radius:30px;font-size:15px}#d a:active{background:#1f2024}\n"
+            + "main{position:fixed;left:0;right:0;top:24%;text-align:center}main img{width:92px}h1{font-weight:400;font-size:30px;margin:14px 20px 4px}#m{display:inline-block;font-size:13px;color:#c9d5f5;padding:6px}\n"
+            + "footer{position:fixed;left:14px;right:14px;bottom:16px;max-width:640px;margin:auto}\n"
+            + ".g{display:flex;justify-content:center;gap:10px;overflow-x:auto;margin-bottom:14px}.a{width:64px;flex:none;text-align:center;font-size:11px;overflow:hidden}\n"
+            + "i{display:flex;align-items:center;justify-content:center;width:48px;height:48px;margin:0 auto 6px;border-radius:50%;background:#1e1f22;font-style:normal;font-size:22px}i img{width:26px;height:26px;border-radius:6px}\n"
+            + "input{width:100%;height:60px;padding:0 26px;border:0;border-radius:30px;background:#1e1f22;color:#fff;font-size:16px;outline:0}small{position:fixed;right:10px;top:64px;font-size:10px;color:#aaa}</style>\n"
+            + "<img class='w' id='w0'><img class='w' id='w1'>\n"
+            + "<header><span onclick=\"d.classList.toggle('o')\">&#9776;</span>VEB</header>\n"
+            + "<nav id='d'><a onclick=\"d.classList.remove('o')\">&#10005; Close</a><a href='%HOME%m/new'>New tab</a><a href='%HOME%m/bookmarks'>Bookmarks</a><a href='%HOME%m/history'>History</a><a href='%HOME%m/downloads'>Downloads</a><a href='%HOME%remove'>Remove a shortcut</a><a href='%HOME%m/settings'>Settings</a></nav>\n"
+            + "<main><img src='%HOME%logo.png'><h1 id='h'></h1><a id='m' href='%HOME%city'>Set your city for weather</a></main>\n"
+            + "<footer><div class='g'>%TILES%<a class='a' href='%HOME%add'><i>+</i>Add</a></div><form action='%ENGINE%'><input name='q' placeholder='Search or ask the web'></form></footer>\n"
+            + "<small>Image: NASA</small>\n"
+            + "<script>var $=function(x){return document.getElementById(x)},d=$('d'),H=new Date().getHours();\n"
+            + "$('h').textContent=H<12?'Good morning':H<17?'Good afternoon':'Good evening';\n"
             + "function get(u){return fetch(u).then(function(r){return r.json()})}\n"
-            + "var name=decodeURIComponent(city).trim(),key=name.toLowerCase();\n"
-            + "var cold=/\\b(srinagar|kashmir|gulmarg|pahalgam|sonamarg|leh|ladakh|manali|shimla|auli|sikkim|antarctica|iceland|greenland|siberia|alaska)\\b/i.test(name);\n"
-            + "var LAND={africa:[2,21],asia:[34,100],europe:[50,15],'north america':[45,-100],'south america':[-15,-60],australia:[-25,134],oceania:[-22,140],antarctica:[-78,0]};\n"
-            + "function mins(s){return +s.slice(11,13)*60+ +s.slice(14,16)}\n"
-            + "if(city){var place=LAND[key]?Promise.resolve({name:name,latitude:LAND[key][0],longitude:LAND[key][1]}):get('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+city).then(function(a){return a.results[0]});\n"
-            + "place.then(function(p){return get('https://api.open-meteo.com/v1/forecast?current=temperature_2m,weather_code,is_day&daily=sunrise,sunset&timezone=auto&latitude='+p.latitude+'&longitude='+p.longitude).then(function(x){\n"
-            + "var v=x.current,w=v.weather_code,now=mins(v.time),up=mins(x.daily.sunrise[0]),down=mins(x.daily.sunset[0]);\n"
-            + "var ph=now>=up-30&&now<up+150?'morning':now>=down-120&&now<=down+45?'evening':v.is_day?'day':'night';\n"
-            + "var mode=cold||(w>=71&&w<=77)||w==85||w==86?'snow':w>=51?'rain':w<=1?'clear':'cloudy';\n"
-            + "$('m').textContent=p.name+' · '+Math.round(v.temperature_2m)+'°C · '+(cold?'snow scene':mode)+' · '+ph+' · '+new Date().toLocaleTimeString('en-IN',{timeZone:TZ,hour:'2-digit',minute:'2-digit'})+' '+(TZ=='Asia/Kolkata'?'IST':TZ.split('/').pop());if(on)fx(mode,ph)})}).catch(function(){$('m').textContent='Weather unavailable. Tap to change place';if(on&&cold)fx('snow','night')})}\n"
-            + "</script>\n";
+            + "var list=[],n=0,side=0;\n"
+            + "function show(){if(!list.length)return;var url=list[n++%list.length],im=$('w'+side),tries=['~large.jpg','~medium.jpg','~thumb.jpg'],t=0;\n"
+            + "im.onload=function(){im.style.opacity=1;$('w'+(1-side)).style.opacity=0;side=1-side};\n"
+            + "im.onerror=function(){if(++t<3)im.src=url.replace('~thumb.jpg',tries[t])};im.src=url.replace('~thumb.jpg',tries[0])}\n"
+            + "get('https://images-api.nasa.gov/search?media_type=image&q='+['nebula','galaxy','hubble%20deep%20field','earth%20from%20space'][new Date().getDate()%4]).then(function(a){\n"
+            + "list=a.collection.items.filter(function(x){return x.links}).map(function(x){return x.links[0].href.replace(/ /g,'%20')});list.sort(function(){return Math.random()-.5});show();setInterval(show,60000)});\n"
+            + "var city='%CITY%';\n"
+            + "if(city)get('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+city).then(function(a){var p=a.results[0];return get('https://api.open-meteo.com/v1/forecast?current=temperature_2m,weather_code&latitude='+p.latitude+'&longitude='+p.longitude).then(function(x){\n"
+            + "var w=x.current.weather_code,s=w==0?'Clear':w<3?'Partly cloudy':w==3?'Cloudy':w<50?'Fog':(w>=71&&w<=77)||w==85||w==86?'Snow':w>=95?'Thunderstorm':'Rain';\n"
+            + "$('m').textContent=p.name+' · '+Math.round(x.current.temperature_2m)+'°C · '+s})}).catch(function(){$('m').textContent='Weather unavailable'})</script>\n";
+        return html.replace("%HOME%", HOME).replace("%ENGINE%", engine()).replace("%CITY%", city).replace("%TILES%", tiles);
     }
 
     void share(String text) {
