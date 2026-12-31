@@ -9,6 +9,7 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
+      - run: mkdir -p app/src/main/res/drawable-nodpi && mv app/src/main/res/drawable/icon.png app/src/main/res/drawable-nodpi/
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with: { name: VEB-apk, path: app/build/outputs/apk/debug/app-debug.apk }
