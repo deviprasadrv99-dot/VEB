@@ -17,7 +17,7 @@ import java.util.*;
 
 public class MainActivity extends Activity {
     static final String HOME = "https://veb.home/";
-    static final int BG = 0xFF1C2350, CARD = 0xFF343D72, CYAN = 0xFF4FD8FF, VIOLET = 0xFF9B6BFF, SILVER = 0xFFD9DEE7;
+    static final int BG = 0xFF03050D, CARD = 0xFF10183A, CYAN = 0xFF36D9FF, VIOLET = 0xFF873CFF, SILVER = 0xFFC9D5F5;
     final List<WebView> tabs = new ArrayList<>();
     WebView web;
     EditText bar;
@@ -34,7 +34,6 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         cfg = getSharedPreferences("settings", MODE_PRIVATE);
         bold = Typeface.create("sans-serif", Typeface.NORMAL);
-        loadList();
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(0);
@@ -91,7 +90,129 @@ public class MainActivity extends Activity {
         setContentView(root);
         Uri link = getIntent().getData();
         newTab(link != null ? link.toString() : HOME);
+        if (state == null && link == null) intro();
         loadAds();
+    }
+
+    void intro() {
+        if (android.provider.Settings.Global.getFloat(getContentResolver(), android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f) return;
+        final Intro view = new Intro(this);
+        ((ViewGroup) getWindow().getDecorView()).addView(view, new ViewGroup.LayoutParams(-1, -1));
+        android.animation.ValueAnimator run = android.animation.ValueAnimator.ofFloat(0f, 3.8f);
+        run.setDuration(3800);
+        run.setInterpolator(new android.view.animation.LinearInterpolator());
+        run.addUpdateListener(a -> {
+            view.time = (Float) a.getAnimatedValue();
+            view.setAlpha(Math.min(1f, (3.8f - view.time) / 0.5f));
+            view.invalidate();
+            if (view.time >= 3.8f) ((ViewGroup) getWindow().getDecorView()).removeView(view);
+        });
+        view.setOnClickListener(v -> run.end());
+        run.start();
+        if (cfg.getBoolean("sound", true)) chime();
+    }
+
+    void chime() {
+        int rate = 22050;
+        short[] wave = new short[rate * 3];
+        for (int i = 0; i < wave.length; i++) {
+            double t = (double) i / rate;
+            double envelope = Math.min(1, t / 0.9) * Math.exp(-Math.max(0, t - 1.4) * 2.2);
+            double tone = Math.sin(2 * Math.PI * 196 * t) + Math.sin(2 * Math.PI * 293.66 * t) + 0.6 * Math.sin(2 * Math.PI * 587.33 * t);
+            wave[i] = (short) (tone * envelope * 2500);
+        }
+        android.media.AudioTrack track = new android.media.AudioTrack.Builder()
+            .setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).build())
+            .setAudioFormat(new android.media.AudioFormat.Builder().setSampleRate(rate).setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
+            .setTransferMode(android.media.AudioTrack.MODE_STATIC)
+            .setBufferSizeInBytes(wave.length * 2).build();
+        track.write(wave, 0, wave.length);
+        track.play();
+        new Handler(Looper.getMainLooper()).postDelayed(track::release, 3500);
+    }
+
+    class Intro extends View {
+        float time;
+        final android.graphics.Paint paint = new android.graphics.Paint(3);
+        final android.graphics.Bitmap logo = android.graphics.BitmapFactory.decodeResource(getResources(), R.drawable.logo);
+        final float[][] stars = new float[70][3];
+
+        Intro(Context context) {
+            super(context);
+            Random random = new Random(7);
+            for (float[] star : stars) {
+                star[0] = random.nextFloat();
+                star[1] = random.nextFloat();
+                star[2] = 1 + random.nextFloat() * 2;
+            }
+        }
+
+        float ease(float from, float length) {
+            float p = Math.max(0, Math.min(1, (time - from) / length));
+            return p * p * (3 - 2 * p);
+        }
+
+        void glow(android.graphics.Canvas c, float x, float y, float radius, int color) {
+            paint.setShader(new android.graphics.RadialGradient(x, y, radius, color, color & 0x00FFFFFF, android.graphics.Shader.TileMode.CLAMP));
+            c.drawCircle(x, y, radius, paint);
+            paint.setShader(null);
+        }
+
+        @Override protected void onDraw(android.graphics.Canvas c) {
+            float w = getWidth(), h = getHeight(), size = Math.min(w, h) * 0.62f;
+            c.drawColor(0xFF03050D);
+            paint.setAlpha((int) (255 * ease(0.1f, 1f)));
+            glow(c, w * 0.3f, h * 0.35f, w * 0.8f, 0x55176BFF);
+            glow(c, w * 0.75f, h * 0.6f, w * 0.7f, 0x44873CFF);
+            paint.setColor(0xFFF3F6FF);
+            for (float[] star : stars) {
+                paint.setAlpha((int) (ease(0.3f, 1f) * (120 + 100 * Math.sin(time * 2 + star[0] * 30))));
+                c.drawCircle(star[0] * w, star[1] * h, star[2], paint);
+            }
+            paint.setAlpha(255);
+            float height = size * logo.getHeight() / logo.getWidth();
+            float left = (w - size) / 2, top = h * 0.45f - height / 2;
+            android.graphics.RectF orbit = new android.graphics.RectF(left - size * 0.08f, top + height * 0.22f, left + size * 1.08f, top + height * 0.52f);
+            float spin = ease(0.5f, 1.2f);
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setStrokeWidth(3);
+            paint.setColor(0xFF36D9FF);
+            paint.setAlpha((int) (170 * spin * (1 - ease(1.5f, 0.6f))));
+            c.save();
+            c.rotate(-20, orbit.centerX(), orbit.centerY());
+            c.drawArc(orbit, 0, 360 * spin, false, paint);
+            c.restore();
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            int split = (int) (logo.getHeight() * 0.69f);
+            float cut = top + height * 0.69f;
+            paint.setAlpha((int) (255 * ease(1.1f, 0.8f)));
+            c.drawBitmap(logo, new android.graphics.Rect(0, 0, logo.getWidth(), split), new android.graphics.RectF(left, top, left + size, cut), paint);
+            paint.setAlpha((int) (255 * ease(1.9f, 0.6f)));
+            c.drawBitmap(logo, new android.graphics.Rect(0, split, logo.getWidth(), logo.getHeight()), new android.graphics.RectF(left, cut, left + size, top + height), paint);
+            paint.setAlpha(255);
+            float sweep = ease(2.0f, 0.9f);
+            if (sweep > 0 && sweep < 1) {
+                int layer = c.saveLayer(left, top, left + size, top + height, null);
+                c.drawBitmap(logo, null, new android.graphics.RectF(left, top, left + size, top + height), paint);
+                float x = left - size * 0.3f + size * 1.6f * sweep;
+                paint.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_ATOP));
+                paint.setShader(new android.graphics.LinearGradient(x - size * 0.15f, top, x + size * 0.15f, top + height * 0.3f,
+                    new int[]{0x00FFFFFF, 0x66FFFFFF, 0x00FFFFFF}, null, android.graphics.Shader.TileMode.CLAMP));
+                c.drawRect(left, top, left + size, top + height, paint);
+                paint.setShader(null);
+                paint.setXfermode(null);
+                c.restoreToCount(layer);
+            }
+            float spark = (float) Math.sin(Math.PI * ease(2.1f, 1f));
+            glow(c, left + size * 0.755f, top + height * 0.19f, 1 + size * 0.09f * spark, 0xCCF3F6FF);
+            paint.setTextAlign(android.graphics.Paint.Align.CENTER);
+            paint.setTextSize(size * 0.055f);
+            paint.setLetterSpacing(0.35f);
+            paint.setColor(0xFFC9D5F5);
+            paint.setAlpha((int) (255 * ease(2.4f, 0.6f)));
+            c.drawText("BEYOND THE WEB.", w / 2, top + height + size * 0.12f, paint);
+            paint.setAlpha(255);
+        }
     }
 
     LinearLayout column() {
@@ -159,9 +280,8 @@ public class MainActivity extends Activity {
                 String u = r.getUrl().toString();
                 if (r.isForMainFrame() && u.startsWith(HOME + "news")) return new WebResourceResponse("text/html", "utf-8", new ByteArrayInputStream(news(r.getUrl()).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
                 if (!r.isForMainFrame() && cfg.getBoolean("ads", true) && isAd(r.getUrl().getHost())) return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
-                if (!r.isForMainFrame() && isAd(r.getUrl().getHost())) return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                 if (u.equals(HOME)) return new WebResourceResponse("text/html", "utf-8", new ByteArrayInputStream(page().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-                if (u.equals(HOME + "logo.png")) return new WebResourceResponse("image/png", null, getResources().openRawResource(R.drawable.icon));
+                if (u.equals(HOME + "logo.png")) return new WebResourceResponse("image/png", null, getResources().openRawResource(R.drawable.logo));
                 return null;
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
@@ -176,7 +296,7 @@ public class MainActivity extends Activity {
                     return true;
                 }
                 String scheme = r.getUrl().getScheme();
-                if ("http".equals(scheme) || "https".equals(scheme)) return isAd(r.getUrl().getHost());
+                if ("http".equals(scheme) || "https".equals(scheme)) return cfg.getBoolean("ads", true) && isAd(r.getUrl().getHost());
                 if ("tel".equals(scheme) || "mailto".equals(scheme) || "upi".equals(scheme)) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); }
                     catch (ActivityNotFoundException e) { toast("No app can open this link"); }
@@ -255,10 +375,10 @@ public class MainActivity extends Activity {
             if (title == null || title.isEmpty()) title = "New tab";
             if (title.length() > 16) title = title.substring(0, 16) + "…";
             LinearLayout chip = new LinearLayout(this);
-            GradientDrawable look = t == web ? new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xFF6FD3FF, 0xFFB79CFF}) : pill(CARD);
+            GradientDrawable look = t == web ? new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xFF176BFF, 0xFF873CFF}) : pill(CARD);
             look.setCornerRadius(100);
             chip.setBackground(look);
-            int color = t == web ? 0xFF111536 : 0xFFEEF1FA;
+            int color = 0xFFF3F6FF;
             text(chip, title, color, 36).setOnClickListener(v -> show(t));
             text(chip, "✕", color, 28).setOnClickListener(v -> close(t));
             LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(-2, -2);
@@ -397,6 +517,14 @@ public class MainActivity extends Activity {
         choose(box, "engine", "Search engine", new String[]{"Google", "Bing", "DuckDuckGo"}, new int[]{0, 1, 2}, 0);
         choose(box, "text", "Text size", new String[]{"Small", "Normal", "Large", "Huge"}, new int[]{85, 100, 120, 145}, 100);
         toggle(box, "private", false, "Private (no history)");
+        toggle(box, "sound", true, "Startup sound");
+        label(box, new TextView(this), "About VEB").setOnClickListener(v -> {
+            ImageView mark = new ImageView(this);
+            mark.setImageResource(R.drawable.logo);
+            mark.setAdjustViewBounds(true);
+            mark.setMaxHeight(500);
+            new AlertDialog.Builder(this).setView(mark).setMessage("VEB 1.0\nBEYOND THE WEB.").show();
+        });
         toggle(box, "ads", true, "Block website ads");
         label(box, new TextView(this), "Time zone").setOnClickListener(v -> {
             String[] zones = {"Asia/Kolkata", "Asia/Dubai", "Europe/London", "America/New_York", "America/Los_Angeles", "Asia/Tokyo", "Australia/Sydney", "UTC"};
@@ -410,8 +538,6 @@ public class MainActivity extends Activity {
         toggle(box, "third", false, "Third-party cookies");
         toggle(box, "safe", true, "Safe browsing");
         toggle(box, "effects", true, "Rain and snow effects");
-        toggle(box, "ads", true, "Block ads on websites");
-        choose(box, "tz", "Time zone", ZONE_NAMES, new int[]{0, 1, 2, 3, 4, 5}, 0);
         label(box, new TextView(this), "Set weather city").setOnClickListener(v -> askCity());
         label(box, new TextView(this), "Clear browsing data").setOnClickListener(v -> {
             CookieManager.getInstance().removeAllCookies(null);
@@ -558,38 +684,6 @@ public class MainActivity extends Activity {
         return html.toString();
     }
 
-    static volatile Set<String> ads = new HashSet<>();
-
-    void loadList() {
-        new Thread(() -> {
-            java.io.File file = new java.io.File(getFilesDir(), "hosts.txt");
-            readList(file);
-            if (System.currentTimeMillis() - file.lastModified() < 604800000L) return;
-            java.io.File temp = new java.io.File(getFilesDir(), "hosts.tmp");
-            try (java.io.InputStream in = new java.net.URL("https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts").openStream()) {
-                java.nio.file.Files.copy(in, temp.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                if (temp.renameTo(file)) readList(file);
-            } catch (java.io.IOException ignored) { }
-        }).start();
-    }
-
-    void readList(java.io.File file) {
-        Set<String> found = new HashSet<>();
-        try (java.io.BufferedReader in = new java.io.BufferedReader(new java.io.FileReader(file))) {
-            String line;
-            while ((line = in.readLine()) != null)
-                if (line.startsWith("0.0.0.0 ")) found.add(line.substring(8).trim().split(" ")[0]);
-            ads = found;
-        } catch (java.io.IOException ignored) { }
-    }
-
-    boolean isAd(String host) {
-        if (host == null || !cfg.getBoolean("ads", true)) return false;
-        for (String h = host; h.indexOf('.') > 0; h = h.substring(h.indexOf('.') + 1))
-            if (ads.contains(h)) return true;
-        return false;
-    }
-
     String page() {
         String city = Uri.encode(cfg.getString("city", "")).replace("'", "%27");
         StringBuilder tiles = new StringBuilder(tile("https://www.youtube.com", "YouTube") + tile("https://x.com", "X")
@@ -606,8 +700,9 @@ public class MainActivity extends Activity {
             + "i{display:flex;align-items:center;justify-content:center;width:54px;height:54px;margin:0 auto 10px;border-radius:50%;background:#ffffff14;font-style:normal;font-size:24px}i img{width:30px;height:30px;border-radius:8px}"
             + ".s{font-size:12px;color:#aab3d6;margin:8px}#m{padding:8px 16px;border-radius:20px;background:#ffffff10;color:#eef1fa}canvas{position:fixed;left:0;top:0;pointer-events:none}"
             + ".q{margin:auto 24px 20px;max-width:520px;text-align:center;font:italic 400 14px 'Source Serif 4',serif;color:#cfd6f5;transition:opacity .5s}body{background:linear-gradient(180deg,#232b63,#4b4f9e 55%,#8f7cc4)}input{background:#ffffff2e}input::placeholder{color:#e6e9ff}"
-            + ".s{color:#eef0ff}.q{color:#fff}.a i{background:#ffffffe6;color:#222}.a,.s,#m{text-shadow:0 1px 3px #0007}</style>"
-            + "<img class='logo' src='" + HOME + "logo.png'><form action='" + engine() + "'><input id='in' name='q' placeholder='Search the web'></form>"
+            + ".s{color:#eef0ff}.q{color:#fff}.a i{background:#ffffffe6;color:#222}.a,.s,#m{text-shadow:0 1px 3px #0007}body{background:radial-gradient(circle at 50% 18%,#354bff33,transparent 55%),linear-gradient(180deg,#03050d,#080d25)}.logo{width:150px;height:auto;border-radius:0;box-shadow:none}"
+            + ".tag{letter-spacing:5px;font-size:11px;color:#c9d5f5;margin-top:4px}</style>"
+            + "<img class='logo' src='" + HOME + "logo.png'><div class='tag'>BEYOND THE WEB.</div><form action='" + engine() + "'><input id='in' name='q' placeholder='Search the web'></form>"
             + "<div class='g'>" + tiles + "<a class='a' href='" + HOME + "add'><i>+</i>Add</a></div><a class='s' href='" + HOME + "remove'>Remove a shortcut</a>"
             + "<a class='s' id='m' href='" + HOME + "city'>&#10052; Tap to set your city for live weather</a><div class='q' id='q'></div><canvas id='k'></canvas><div id='nb' style='position:fixed;right:14px;bottom:90px;z-index:9;width:58px;height:58px;line-height:58px;text-align:center;border-radius:50%;background:linear-gradient(135deg,#6fd3ff,#b79cff);color:#111536;font-weight:600;font-size:13px;box-shadow:0 6px 20px #0006;touch-action:none'>News</div>"
             + "<script>var $=function(x){return document.getElementById(x)};var Q=['Talk is cheap. Show me the code. — Linus Torvalds','The biggest risk is not taking any risk. — Mark Zuckerberg','The only way to do great work is to love what you do. — Steve Jobs','Your most unhappy customers are your greatest source of learning. — Bill Gates'];"
