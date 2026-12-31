@@ -59,7 +59,9 @@ public class MainActivity extends Activity {
         });
         bar.setTextColor(SILVER);
         bar.setHintTextColor(0xFF7C87A6);
-        bar.setBackground(pill(CARD));
+        GradientDrawable field = pill(0xFF070D26);
+        field.setStroke(2, 0xFF354BFF);
+        bar.setBackground(field);
         bar.setPadding(44, 20, 44, 20);
         top.setPadding(20, 14, 8, 14);
         top.setGravity(Gravity.CENTER_VERTICAL);
@@ -121,14 +123,15 @@ public class MainActivity extends Activity {
             double low = 0;
             for (int i = 0; i < wave.length; i++) {
                 double t = (double) i / rate;
-                double swell = Math.min(1, t / 1.6) * Math.exp(-Math.max(0, t - 2.4) * 2.4);
-                double pad = Math.sin(2 * Math.PI * 73.4 * t) + 0.6 * Math.sin(2 * Math.PI * 110 * t) + 0.3 * Math.sin(2 * Math.PI * 220.4 * t);
-                low += (0.01 + 0.12 * Math.min(1, t / 2.2)) * (noise.nextDouble() * 2 - 1 - low);
-                double whoosh = low * Math.exp(-Math.pow((t - 1.8) / 0.55, 2)) * 2.2;
-                double b = t - 2.3;
-                double bell = b < 0 ? 0 : Math.min(1, b * 200) * Math.exp(-b * 2.6) * (Math.sin(2 * Math.PI * 587.33 * b) + 0.7 * Math.sin(2 * Math.PI * 880 * b) + 0.4 * Math.sin(2 * Math.PI * 1174.66 * b));
-                double out = (pad * swell * 0.22 + whoosh * 0.35 + bell * 0.22) * Math.min(1, (4 - t) * 3);
-                wave[i] = (short) (Math.max(-1, Math.min(1, out)) * 20000);
+                double a = t - 0.2;
+                double pulse = a < 0 ? 0 : Math.min(1, a * 6) * Math.exp(-a * 1.3) * Math.sin(2 * Math.PI * (55 * a + 4 * Math.exp(-a * 4)));
+                double rise = Math.max(0, Math.min(1, (t - 0.9) / 1.6));
+                low += (0.008 + 0.16 * rise) * (noise.nextDouble() * 2 - 1 - low);
+                double air = low * Math.sin(Math.PI * Math.max(0, Math.min(1, (t - 0.9) / 1.9))) * 1.6;
+                double b = t - 2.5;
+                double chord = b < 0 ? 0 : Math.min(1, b * 25) * Math.exp(-b * 2.1) * (Math.sin(2 * Math.PI * 196 * b) + 0.8 * Math.sin(2 * Math.PI * 246.94 * b) + 0.6 * Math.sin(2 * Math.PI * 392 * b) + 0.25 * Math.sin(2 * Math.PI * 783.99 * b));
+                double out = (pulse * 0.6 + air * 0.35 + chord * 0.25) * Math.min(1, (4 - t) * 3);
+                wave[i] = (short) (Math.max(-1, Math.min(1, out)) * 24000);
             }
             android.media.AudioTrack track = new android.media.AudioTrack.Builder()
                 .setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).build())
@@ -250,9 +253,6 @@ public class MainActivity extends Activity {
     }
 
     void address(String u) {
-        int chrome = u == null || u.equals(HOME) ? View.GONE : View.VISIBLE;
-        top.setVisibility(chrome);
-        bottom.setVisibility(chrome);
         bar.setHint(cfg.getBoolean("private", false) ? "Private: history off" : "Search or type URL");
         if (!bar.hasFocus()) bar.setText(u == null || u.startsWith(HOME) ? "" : String.valueOf(Uri.parse(u).getHost()).replaceFirst("^(www|m)\\.", ""));
     }
@@ -278,6 +278,8 @@ public class MainActivity extends Activity {
                 String u = r.getUrl().toString();
                 if (r.isForMainFrame() && u.startsWith(HOME + "news")) return new WebResourceResponse("text/html", "utf-8", new ByteArrayInputStream(news(r.getUrl()).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
                 if (!r.isForMainFrame() && cfg.getBoolean("ads", true) && isAd(r.getUrl().getHost())) return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                if (cfg.getBoolean("ads", true) && !r.isForMainFrame() && String.valueOf(r.getUrl().getHost()).matches("(.*\\.)?(popads|popcash|propellerads|adsterra|onclickads|exoclick|juicyads|trafficjunky|taboola|outbrain|mgid|adnxs|criteo|doubleclick|googlesyndication)\\.(com|net)"))
+                    return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                 if (u.equals(HOME)) return new WebResourceResponse("text/html", "utf-8", new ByteArrayInputStream(page().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
                 if (u.equals(HOME + "logo.png")) return new WebResourceResponse("image/png", null, getResources().openRawResource(R.drawable.logo));
                 return null;
@@ -311,6 +313,8 @@ public class MainActivity extends Activity {
             }
             @Override public void onPageFinished(WebView v, String u) {
                 drawTabs();
+                if (cfg.getBoolean("ads", true) && u != null && u.startsWith("http") && !u.startsWith(HOME))
+                    v.evaluateJavascript("window.open=function(){return null};var c=document.createElement('style');c.textContent='ins.adsbygoogle,[id^=google_ads],[id^=div-gpt-ad],iframe[src*=doubleclick],.ad-banner,.advertisement,.ad-container,.ad-slot{display:none!important}';document.documentElement.appendChild(c)", null);
                 if (cfg.getBoolean("private", false) || u == null || !u.startsWith("http") || u.startsWith(HOME)) return;
                 String old = cfg.getString("visits", "");
                 if (old.startsWith(u + "\t")) return;
@@ -690,40 +694,43 @@ public class MainActivity extends Activity {
     String page() {
         String city = Uri.encode(cfg.getString("city", "")).replace("'", "%27");
         StringBuilder tiles = new StringBuilder(tile("https://www.youtube.com", "YouTube") + tile("https://x.com", "X")
-            + tile("https://www.instagram.com", "Instagram") + tile("https://github.com", "GitHub"));
+            + tile("https://www.instagram.com", "Instagram") + tile("https://github.com", "GitHub") + tile("https://www.wikipedia.org", "Wikipedia"));
         for (Map.Entry<String, ?> e : getSharedPreferences("sites", MODE_PRIVATE).getAll().entrySet())
             tiles.append(tile(e.getKey(), String.valueOf(e.getValue())));
         String html = ""
             + "<meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>New tab</title>\n"
-            + "<style>*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}body{margin:0;height:100vh;overflow:hidden;background:#000;color:#f3f6ff;font-family:sans-serif;text-shadow:0 1px 6px #000}a{color:inherit;text-decoration:none}\n"
-            + ".w{position:fixed;left:0;top:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 2s}\n"
-            + "header{position:fixed;left:0;right:0;top:0;display:flex;align-items:center;gap:18px;padding:18px 22px;font-size:20px;z-index:2}\n"
-            + "#d{position:fixed;left:0;top:0;bottom:0;width:270px;background:#000;padding:22px 12px;transform:translateX(-100%);transition:transform .25s;z-index:4;text-shadow:none}#d.o{transform:none}\n"
-            + "#d a{display:block;padding:15px 22px;border-radius:30px;font-size:15px}#d a:active{background:#1f2024}\n"
-            + "main{position:fixed;left:0;right:0;top:24%;text-align:center}main img{width:92px}h1{font-weight:400;font-size:30px;margin:14px 20px 4px}#m{display:inline-block;font-size:13px;color:#c9d5f5;padding:6px}\n"
-            + "footer{position:fixed;left:14px;right:14px;bottom:16px;max-width:640px;margin:auto}\n"
-            + ".g{display:flex;justify-content:center;gap:10px;overflow-x:auto;margin-bottom:14px}.a{width:64px;flex:none;text-align:center;font-size:11px;overflow:hidden}\n"
-            + "i{display:flex;align-items:center;justify-content:center;width:48px;height:48px;margin:0 auto 6px;border-radius:50%;background:#1e1f22;font-style:normal;font-size:22px}i img{width:26px;height:26px;border-radius:6px}\n"
-            + "input{width:100%;height:60px;padding:0 26px;border:0;border-radius:30px;background:#1e1f22;color:#fff;font-size:16px;outline:0}small{position:fixed;right:10px;top:64px;font-size:10px;color:#aaa}</style>\n"
-            + "<img class='w' id='w0'><img class='w' id='w1'>\n"
-            + "<header><span onclick=\"d.classList.toggle('o')\">&#9776;</span>VEB</header>\n"
-            + "<nav id='d'><a onclick=\"d.classList.remove('o')\">&#10005; Close</a><a href='%HOME%m/new'>New tab</a><a href='%HOME%m/bookmarks'>Bookmarks</a><a href='%HOME%m/history'>History</a><a href='%HOME%m/downloads'>Downloads</a><a href='%HOME%remove'>Remove a shortcut</a><a href='%HOME%m/settings'>Settings</a></nav>\n"
-            + "<main><img src='%HOME%logo.png'><h1 id='h'></h1><a id='m' href='%HOME%city'>Set your city for weather</a></main>\n"
-            + "<footer><div class='g'>%TILES%<a class='a' href='%HOME%add'><i>+</i>Add</a></div><form action='%ENGINE%'><input name='q' placeholder='Search or ask the web'></form></footer>\n"
-            + "<small>Image: NASA</small>\n"
-            + "<script>var $=function(x){return document.getElementById(x)},d=$('d'),H=new Date().getHours();\n"
-            + "$('h').textContent=H<12?'Good morning':H<17?'Good afternoon':'Good evening';\n"
+            + "<style>*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;background:#01030c;color:#f3f6ff;font-family:sans-serif}a{color:inherit;text-decoration:none}\n"
+            + "canvas{position:fixed;left:0;top:0;z-index:-1}.logo{width:118px;margin-top:5vh}\n"
+            + "form{display:flex;align-items:center;width:84vw;max-width:560px;height:60px;margin-top:26px;border:1.5px solid #2f6bff;border-radius:32px;background:#050a20cc;box-shadow:0 0 18px #176bff55}\n"
+            + "input{flex:1;min-width:0;padding:0 24px;border:0;background:none;color:#fff;font-size:16px;outline:0}button{width:44px;height:44px;margin-right:7px;border:1px solid #354bff;border-radius:50%;background:none;color:#fff;font-size:20px}\n"
+            + ".g{display:flex;flex-wrap:wrap;justify-content:center;gap:18px 12px;margin:30px 10px 18px;max-width:640px}.a{width:70px;text-align:center;font-size:12px;overflow:hidden;transition:transform .15s}.a:active{transform:scale(.9)}\n"
+            + "i{display:flex;align-items:center;justify-content:center;width:56px;height:56px;margin:0 auto 9px;border-radius:50%;border:1.5px solid #3f5cff;background:#060c28;font-style:normal;font-size:24px}i img{width:32px;height:32px;border-radius:8px}\n"
+            + ".r{font-size:12px;margin-bottom:14px}#m{font-size:12px;padding:11px 22px;border:1px solid #2c46c9;border-radius:30px;background:#060c28cc}.q{margin:auto 24px 18px;padding-top:40px;max-width:560px;text-align:center;font:italic 14px serif;text-shadow:0 1px 8px #000;transition:opacity .6s}</style>\n"
+            + "<canvas id='k'></canvas><img class='logo' src='%HOME%logo.png'>\n"
+            + "<form action='%ENGINE%'><input name='q' placeholder='Search the web'><button>&#8594;</button></form>\n"
+            + "<div class='g'>%TILES%<a class='a' href='%HOME%add'><i>+</i>Add</a></div><a class='r' href='%HOME%remove'>&#8854; Remove a shortcut</a>\n"
+            + "<a id='m' href='%HOME%city'>Set your city for weather</a><div class='q' id='q'></div>\n"
+            + "<script>var $=function(x){return document.getElementById(x)};\n"
+            + "function paint(){var k=$('k'),g=k.getContext('2d'),W=k.width=innerWidth,H=k.height=innerHeight,s=7;\n"
+            + "function rnd(){s=(s*16807)%2147483647;return s/2147483647}\n"
+            + "function blob(x,y,r,c,a){var q=g.createRadialGradient(x,y,0,x,y,r);q.addColorStop(0,'rgba('+c+','+a+')');q.addColorStop(1,'rgba('+c+',0)');g.fillStyle=q;g.fillRect(x-r,y-r,r*2,r*2)}\n"
+            + "var bg=g.createLinearGradient(0,0,0,H);bg.addColorStop(0,'#01030c');bg.addColorStop(.6,'#071348');bg.addColorStop(1,'#030719');g.fillStyle=bg;g.fillRect(0,0,W,H);\n"
+            + "for(var i=0;i<260;i++){g.fillStyle='rgba(225,235,255,'+rnd()*.8+')';g.fillRect(rnd()*W,rnd()*H*.75,rnd()*1.8,rnd()*1.8)}\n"
+            + "function planet(x,y,r,fill){g.save();g.shadowColor='#2f7bff';g.shadowBlur=40;g.fillStyle=fill;g.beginPath();g.arc(x,y,r,0,7);g.fill();g.lineWidth=2.5;g.strokeStyle='#8fc4ff';g.stroke();g.restore()}\n"
+            + "var p=g.createRadialGradient(W*.8,H*.1,0,W*1.12,H*.2,W*.45);p.addColorStop(0,'#1d4bb8');p.addColorStop(1,'#030a24');planet(W*1.12,H*.2,W*.4,p);\n"
+            + "function cloud(x,y,sx,sy,n){for(var i=0;i<n;i++){var a=x+(rnd()-.5)*sx,b=y+(rnd()-.5)*sy,r=18+rnd()*W*.07;blob(a,b,r,'10,18,66',.85);blob(a-r*.15,b-r*.4,r*.7,'70,96,220',.3)}}\n"
+            + "cloud(0,H*.24,W*.4,H*.1,45);cloud(W,H*.36,W*.35,H*.14,45);\n"
+            + "var R=W*2.2,h=g.createLinearGradient(0,H*.66,0,H);h.addColorStop(0,'#173a9e');h.addColorStop(.25,'#08153f');h.addColorStop(1,'#02040f');\n"
+            + "g.save();g.translate(W*.5,H*.66);g.rotate(-.08);planet(0,R,R,h);g.restore();\n"
+            + "cloud(W*.05,H*.62,W*.5,H*.1,50);cloud(W*.5,H*.95,W*1.2,H*.12,110);cloud(W*.95,H*.8,W*.45,H*.14,55)}\n"
+            + "paint();var last=innerWidth;addEventListener('resize',function(){if(innerWidth!=last){last=innerWidth;paint()}});\n"
+            + "var Q=['The only way to do great work is to love what you do. — Steve Jobs','Talk is cheap. Show me the code. — Linus Torvalds','The biggest risk is not taking any risk. — Mark Zuckerberg','Your most unhappy customers are your greatest source of learning. — Bill Gates'],n=0;\n"
+            + "function next(){$('q').style.opacity=0;setTimeout(function(){$('q').textContent=Q[n++%Q.length];$('q').style.opacity=1},600)}next();setInterval(next,30000);\n"
             + "function get(u){return fetch(u).then(function(r){return r.json()})}\n"
-            + "var list=[],n=0,side=0;\n"
-            + "function show(){if(!list.length)return;var url=list[n++%list.length],im=$('w'+side),tries=['~large.jpg','~medium.jpg','~thumb.jpg'],t=0;\n"
-            + "im.onload=function(){im.style.opacity=1;$('w'+(1-side)).style.opacity=0;side=1-side};\n"
-            + "im.onerror=function(){if(++t<3)im.src=url.replace('~thumb.jpg',tries[t])};im.src=url.replace('~thumb.jpg',tries[0])}\n"
-            + "get('https://images-api.nasa.gov/search?media_type=image&q='+['nebula','galaxy','hubble%20deep%20field','earth%20from%20space'][new Date().getDate()%4]).then(function(a){\n"
-            + "list=a.collection.items.filter(function(x){return x.links}).map(function(x){return x.links[0].href.replace(/ /g,'%20')});list.sort(function(){return Math.random()-.5});show();setInterval(show,60000)});\n"
             + "var city='%CITY%';\n"
-            + "if(city)get('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+city).then(function(a){var p=a.results[0];return get('https://api.open-meteo.com/v1/forecast?current=temperature_2m,weather_code&latitude='+p.latitude+'&longitude='+p.longitude).then(function(x){\n"
-            + "var w=x.current.weather_code,s=w==0?'Clear':w<3?'Partly cloudy':w==3?'Cloudy':w<50?'Fog':(w>=71&&w<=77)||w==85||w==86?'Snow':w>=95?'Thunderstorm':'Rain';\n"
-            + "$('m').textContent=p.name+' · '+Math.round(x.current.temperature_2m)+'°C · '+s})}).catch(function(){$('m').textContent='Weather unavailable'})</script>\n";
+            + "if(city)get('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+city).then(function(a){var p=a.results[0];return get('https://api.open-meteo.com/v1/forecast?current=temperature_2m,weather_code,is_day&timezone=auto&latitude='+p.latitude+'&longitude='+p.longitude).then(function(x){\n"
+            + "var c=x.current,w=c.weather_code,s=w==0?'Clear':w<3?'Partly cloudy':w==3?'Cloudy':w<50?'Fog':(w>=71&&w<=77)||w==85||w==86?'Snow':w>=95?'Thunderstorm':'Rain';\n"
+            + "$('m').textContent=p.name+' • '+Math.round(c.temperature_2m)+'°C • '+s+' • '+(c.is_day?'Day':'Night')+' • '+c.time.slice(11)})}).catch(function(){$('m').textContent='Weather unavailable'})</script>\n";
         return html.replace("%HOME%", HOME).replace("%ENGINE%", engine()).replace("%CITY%", city).replace("%TILES%", tiles);
     }
 
