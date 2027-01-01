@@ -131,60 +131,81 @@ public class MainActivity extends Activity {
             return p * p * p * (p * (p * 6 - 15) + 10);
         }
 
-        android.graphics.Path ring(android.graphics.RectF box, float sweep) {
-            float x = box.left + box.width() * 0.511f, y = box.top + box.height() * 0.389f, w = box.width();
-            android.graphics.RectF outer = new android.graphics.RectF(x - w * 0.48f, y - w * 0.14f, x + w * 0.48f, y + w * 0.14f);
-            android.graphics.RectF inner = new android.graphics.RectF(x - w * 0.375f, y - w * 0.042f, x + w * 0.375f, y + w * 0.042f);
-            android.graphics.Path path = new android.graphics.Path();
-            path.arcTo(outer, 0, sweep);
-            path.arcTo(inner, sweep, -sweep);
-            path.close();
-            android.graphics.Matrix turn = new android.graphics.Matrix();
-            turn.setRotate(-21, x, y);
-            path.transform(turn);
-            return path;
-        }
+        final float[] RING = {368,553, 330,575, 270,625, 220,680, 198,715, 205,740, 235,753, 300,752, 380,735, 470,705, 580,668, 700,620, 820,567, 930,508, 1020,452, 1090,408, 1125,375, 1130,350, 1112,332, 1080,323, 1040,322, 990,323};
 
         @Override protected void onDraw(android.graphics.Canvas c) {
-            float w = getWidth(), h = getHeight(), size = Math.min(w, h) * 0.7f;
-            c.drawColor(0xFF000000);
+            float w = getWidth(), h = getHeight(), size = Math.min(w, h) * 0.78f;
+            c.drawColor(0xFF01030C);
             float height = size * logo.getHeight() / logo.getWidth();
-            float left = (w - size) / 2, top = h * 0.45f - height / 2;
+            float left = (w - size) / 2, top = h * 0.45f - height / 2, k = size / 1010f;
             android.graphics.RectF box = new android.graphics.RectF(left, top, left + size, top + height);
-            android.graphics.RectF upper = new android.graphics.RectF(left, top, left + size, top + height * 0.69f);
-            float sweep = 359.9f * ease(0.9f, 1.8f);
+
+            android.graphics.Path line = new android.graphics.Path();
+            for (int i = 0; i < RING.length; i += 2) {
+                float x = left + (RING[i] - 140) * k, y = top + (RING[i + 1] - 245) * k;
+                if (i == 0) line.moveTo(x, y); else line.lineTo(x, y);
+            }
+            android.graphics.Paint brush = new android.graphics.Paint(1);
+            brush.setStyle(android.graphics.Paint.Style.STROKE);
+            brush.setStrokeWidth(56 * k);
+            brush.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            brush.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+            android.graphics.Path band = new android.graphics.Path();
+            brush.getFillPath(line, band);
+            float starX = left + size * 0.826f, starY = top + height * 0.107f;
+
+            float v = ease(0.2f, 1.3f);
             c.save();
-            c.clipRect(upper);
-            c.clipOutPath(ring(box, 359.9f));
-            paint.setAlpha((int) (255 * ease(0.2f, 1.2f)));
+            c.clipRect(left, top, left + size, top + height * 0.8f);
+            c.clipOutPath(band);
+            c.scale(0.92f + 0.08f * v, 0.92f + 0.08f * v, w / 2, top + height * 0.4f);
+            paint.setAlpha((int) (255 * v));
             c.drawBitmap(logo, null, box, paint);
             c.restore();
-            if (sweep > 1) {
+
+            float turn = ease(1.0f, 1.7f);
+            android.graphics.PathMeasure measure = new android.graphics.PathMeasure(line, false);
+            if (turn > 0) {
+                android.graphics.Path done = new android.graphics.Path(), shown = new android.graphics.Path();
+                measure.getSegment(0, measure.getLength() * turn, done, true);
+                brush.getFillPath(done, shown);
                 c.save();
-                c.clipPath(ring(box, sweep));
+                c.clipPath(shown);
                 paint.setAlpha(255);
                 c.drawBitmap(logo, null, box, paint);
                 c.restore();
             }
-            paint.setAlpha((int) (255 * ease(2.5f, 0.6f)));
-            c.drawBitmap(logo, null, box, paint);
-            if (time > 0.9f && time < 2.8f) {
-                float x = left + size * 0.511f, y = top + height * 0.389f;
-                double a = Math.toRadians(sweep), tilt = Math.toRadians(-21);
-                double px = Math.cos(a) * size * 0.43, py = Math.sin(a) * size * 0.09;
-                float cx = (float) (x + px * Math.cos(tilt) - py * Math.sin(tilt));
-                float cy = (float) (y + px * Math.sin(tilt) + py * Math.cos(tilt));
-                paint.setAlpha(255);
-                paint.setShader(new android.graphics.RadialGradient(cx, cy, size * 0.08f, 0xFFF3F6FF, 0x00176BFF, android.graphics.Shader.TileMode.CLAMP));
-                c.drawCircle(cx, cy, size * 0.08f, paint);
-                paint.setShader(null);
+            if (turn > 0 && turn < 1) {
+                float[] at = new float[2];
+                measure.getPosTan(measure.getLength() * turn, at, null);
+                glow(c, at[0], at[1], size * 0.07f);
             }
+
+            float words = ease(2.4f, 1.0f);
+            c.save();
+            c.clipRect(left, top + height * 0.8f, left + size * words, top + height);
+            c.translate(0, (1 - words) * height * 0.04f);
+            paint.setAlpha((int) (255 * words));
+            c.drawBitmap(logo, null, box, paint);
+            c.restore();
+
+            paint.setAlpha((int) (255 * ease(3.2f, 0.5f)));
+            c.drawBitmap(logo, null, box, paint);
+            float spark = (float) Math.sin(Math.PI * ease(2.6f, 0.9f));
+            if (spark > 0.01f) glow(c, starX, starY, size * 0.12f * spark);
+
             paint.setTextAlign(android.graphics.Paint.Align.CENTER);
-            paint.setTextSize(size * 0.05f);
+            paint.setTextSize(size * 0.045f);
             paint.setLetterSpacing(0.35f);
             paint.setColor(0xFFC9D5F5);
-            paint.setAlpha((int) (255 * ease(3f, 0.6f)));
+            paint.setAlpha((int) (255 * ease(3.3f, 0.5f)));
             c.drawText("BEYOND THE WEB.", w / 2, top + height + size * 0.09f, paint);
+        }
+
+        void glow(android.graphics.Canvas c, float x, float y, float radius) {
+            android.graphics.Paint light = new android.graphics.Paint(1);
+            light.setShader(new android.graphics.RadialGradient(x, y, radius, 0xFFF3F6FF, 0x00176BFF, android.graphics.Shader.TileMode.CLAMP));
+            c.drawCircle(x, y, radius, light);
         }
     }
 
@@ -682,13 +703,13 @@ public class MainActivity extends Activity {
         String html = ""
             + "<meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>New tab</title>\n"
             + "<style>*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;background:#01030c;color:#f3f6ff;font-family:sans-serif}a{color:inherit;text-decoration:none}\n"
-            + ".w{position:fixed;left:0;top:0;width:100%;height:100%;object-fit:cover;z-index:-1}.logo{width:118px;margin-top:5vh}\n"
+            + ".w{position:fixed;left:0;top:0;width:100%;height:100%;object-fit:cover;z-index:-1}.logo{width:200px;margin-top:4vh}\n"
             + "form{display:flex;align-items:center;width:84vw;max-width:560px;height:60px;margin-top:26px;border:1.5px solid #2f6bff;border-radius:32px;background:#050a20cc;box-shadow:0 0 18px #176bff55}\n"
             + "input{flex:1;min-width:0;padding:0 24px;border:0;background:none;color:#fff;font-size:16px;outline:0}button{width:44px;height:44px;margin-right:7px;border:1px solid #354bff;border-radius:50%;background:none;color:#fff;font-size:20px}\n"
             + ".g{display:flex;flex-wrap:wrap;justify-content:center;gap:18px 12px;margin:30px 10px 18px;max-width:640px}.a{width:70px;text-align:center;font-size:12px;overflow:hidden;transition:transform .15s}.a:active{transform:scale(.9)}\n"
             + "i{display:flex;align-items:center;justify-content:center;width:56px;height:56px;margin:0 auto 9px;border-radius:50%;border:1.5px solid #3f5cff;background:#060c28;font-style:normal;font-size:24px}i img{width:32px;height:32px;border-radius:8px}\n"
             + ".r{font-size:12px;margin-bottom:14px}#m{font-size:12px;padding:11px 22px;border:1px solid #2c46c9;border-radius:30px;background:#060c28cc}.q{margin:auto 24px 18px;padding-top:40px;max-width:560px;text-align:center;font:italic 14px serif;text-shadow:0 1px 8px #000;transition:opacity .6s}</style>\n"
-            + "<img class='w' src='%HOME%wall.jpg'><img class='logo' src='%HOME%icon.png'>\n"
+            + "<img class='w' src='%HOME%wall.jpg'><img class='logo' src='%HOME%logo.png'>\n"
             + "<form action='%ENGINE%'><span style='margin-left:22px;font-size:22px'>&#9906;</span><input name='q' placeholder='Search the web'><button>&#8594;</button></form>\n"
             + "<div class='g'>%TILES%<a class='a' href='%HOME%add'><i>+</i>Add</a></div><a class='r' href='%HOME%remove'>&#8854; Remove a shortcut</a>\n"
             + "<a id='m' href='%HOME%city'>Set your city for weather</a><div class='q' id='q'></div>\n"
