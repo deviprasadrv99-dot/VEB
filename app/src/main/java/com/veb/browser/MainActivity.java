@@ -62,6 +62,8 @@ public class MainActivity extends Activity {
         GradientDrawable field = pill(0xFF070D26);
         field.setStroke(2, 0xFF354BFF);
         bar.setBackground(field);
+        bar.setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_search, 0, 0, 0);
+        bar.setCompoundDrawablePadding(20);
         bar.setPadding(44, 20, 44, 20);
         top.setPadding(20, 14, 8, 14);
         top.setGravity(Gravity.CENTER_VERTICAL);
@@ -89,6 +91,9 @@ public class MainActivity extends Activity {
             });
             b.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         }
+        View line = new View(this);
+        line.setBackgroundColor(0xFF2F5BE0);
+        root.addView(line, new LinearLayout.LayoutParams(-1, 2));
         root.addView(bottom);
         setContentView(root);
         Uri link = getIntent().getData();
@@ -112,36 +117,6 @@ public class MainActivity extends Activity {
         });
         view.setOnClickListener(v -> run.end());
         run.start();
-        if (cfg.getBoolean("sound", true)) chime();
-    }
-
-    void chime() {
-        new Thread(() -> {
-            int rate = 44100;
-            short[] wave = new short[rate * 4];
-            Random noise = new Random(3);
-            double low = 0;
-            for (int i = 0; i < wave.length; i++) {
-                double t = (double) i / rate;
-                double a = t - 0.2;
-                double pulse = a < 0 ? 0 : Math.min(1, a * 6) * Math.exp(-a * 1.3) * Math.sin(2 * Math.PI * (55 * a + 4 * Math.exp(-a * 4)));
-                double rise = Math.max(0, Math.min(1, (t - 0.9) / 1.6));
-                low += (0.008 + 0.16 * rise) * (noise.nextDouble() * 2 - 1 - low);
-                double air = low * Math.sin(Math.PI * Math.max(0, Math.min(1, (t - 0.9) / 1.9))) * 1.6;
-                double b = t - 2.5;
-                double chord = b < 0 ? 0 : Math.min(1, b * 25) * Math.exp(-b * 2.1) * (Math.sin(2 * Math.PI * 196 * b) + 0.8 * Math.sin(2 * Math.PI * 246.94 * b) + 0.6 * Math.sin(2 * Math.PI * 392 * b) + 0.25 * Math.sin(2 * Math.PI * 783.99 * b));
-                double out = (pulse * 0.6 + air * 0.35 + chord * 0.25) * Math.min(1, (4 - t) * 3);
-                wave[i] = (short) (Math.max(-1, Math.min(1, out)) * 24000);
-            }
-            android.media.AudioTrack track = new android.media.AudioTrack.Builder()
-                .setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).build())
-                .setAudioFormat(new android.media.AudioFormat.Builder().setSampleRate(rate).setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
-                .setTransferMode(android.media.AudioTrack.MODE_STATIC)
-                .setBufferSizeInBytes(wave.length * 2).build();
-            track.write(wave, 0, wave.length);
-            track.play();
-            new Handler(Looper.getMainLooper()).postDelayed(track::release, 4500);
-        }).start();
     }
 
     class Intro extends View {
@@ -280,6 +255,8 @@ public class MainActivity extends Activity {
                 if (!r.isForMainFrame() && cfg.getBoolean("ads", true) && isAd(r.getUrl().getHost())) return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
                 if (cfg.getBoolean("ads", true) && !r.isForMainFrame() && String.valueOf(r.getUrl().getHost()).matches("(.*\\.)?(popads|popcash|propellerads|adsterra|onclickads|exoclick|juicyads|trafficjunky|taboola|outbrain|mgid|adnxs|criteo|doubleclick|googlesyndication)\\.(com|net)"))
                     return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                if (u.equals(HOME + "wall.jpg")) return new WebResourceResponse("image/jpeg", null, getResources().openRawResource(R.drawable.wall));
+                if (u.equals(HOME + "icon.png")) return new WebResourceResponse("image/png", null, getResources().openRawResource(R.drawable.icon));
                 if (u.equals(HOME)) return new WebResourceResponse("text/html", "utf-8", new ByteArrayInputStream(page().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
                 if (u.equals(HOME + "logo.png")) return new WebResourceResponse("image/png", null, getResources().openRawResource(R.drawable.logo));
                 return null;
@@ -310,11 +287,11 @@ public class MainActivity extends Activity {
             }
             @Override public void doUpdateVisitedHistory(WebView v, String u, boolean reload) {
                 if (v == web) address(u);
+                clean(v, u);
             }
             @Override public void onPageFinished(WebView v, String u) {
                 drawTabs();
-                if (cfg.getBoolean("ads", true) && u != null && u.startsWith("http") && !u.startsWith(HOME))
-                    v.evaluateJavascript("window.open=function(){return null};var c=document.createElement('style');c.textContent='ins.adsbygoogle,[id^=google_ads],[id^=div-gpt-ad],iframe[src*=doubleclick],.ad-banner,.advertisement,.ad-container,.ad-slot{display:none!important}';document.documentElement.appendChild(c)", null);
+                clean(v, u);
                 if (cfg.getBoolean("private", false) || u == null || !u.startsWith("http") || u.startsWith(HOME)) return;
                 String old = cfg.getString("visits", "");
                 if (old.startsWith(u + "\t")) return;
@@ -336,6 +313,7 @@ public class MainActivity extends Activity {
             @Override public void onProgressChanged(WebView v, int p) {
                 if (v != web) return;
                 progress.setProgress(p);
+                clean(v, v.getUrl());
                 progress.setVisibility(p < 100 ? View.VISIBLE : View.INVISIBLE);
             }
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
@@ -375,6 +353,11 @@ public class MainActivity extends Activity {
         drawTabs();
     }
 
+    void clean(WebView v, String u) {
+        if (!cfg.getBoolean("ads", true) || u == null || !u.startsWith("http") || u.startsWith(HOME)) return;
+        v.evaluateJavascript("(function(){window.open=function(){return null};if(document.getElementById('veb-clean'))return;var c=document.createElement('style');c.id='veb-clean';c.textContent='ins.adsbygoogle,[id^=google_ads],[id^=div-gpt-ad],iframe[src*=doubleclick],iframe[src*=googlesyndication],.ad-banner,.advertisement,.ad-container,.ad-slot,.adsbox,[data-ad-slot]{display:none!important}';(document.head||document.documentElement).appendChild(c)})()", null);
+    }
+
     void drawTabs() {
         strip.removeAllViews();
         for (final WebView t : tabs) {
@@ -382,7 +365,8 @@ public class MainActivity extends Activity {
             if (title == null || title.isEmpty()) title = "New tab";
             if (title.length() > 16) title = title.substring(0, 16) + "…";
             LinearLayout chip = new LinearLayout(this);
-            GradientDrawable look = t == web ? new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0xFF176BFF, 0xFF873CFF}) : pill(CARD);
+            GradientDrawable look = pill(t == web ? 0xFF0B1A4A : 0xFF070D26);
+            look.setStroke(2, t == web ? 0xFF4A6BFF : 0xFF26336E);
             look.setCornerRadius(100);
             chip.setBackground(look);
             int color = 0xFFF3F6FF;
@@ -524,7 +508,6 @@ public class MainActivity extends Activity {
         choose(box, "engine", "Search engine", new String[]{"Google", "Bing", "DuckDuckGo"}, new int[]{0, 1, 2}, 0);
         choose(box, "text", "Text size", new String[]{"Small", "Normal", "Large", "Huge"}, new int[]{85, 100, 120, 145}, 100);
         toggle(box, "private", false, "Private (no history)");
-        toggle(box, "sound", true, "Startup sound");
         label(box, new TextView(this), "About VEB").setOnClickListener(v -> {
             ImageView mark = new ImageView(this);
             mark.setImageResource(R.drawable.logo);
@@ -544,7 +527,6 @@ public class MainActivity extends Activity {
         toggle(box, "cookies", true, "Allow cookies");
         toggle(box, "third", false, "Third-party cookies");
         toggle(box, "safe", true, "Safe browsing");
-        toggle(box, "effects", true, "Rain and snow effects");
         label(box, new TextView(this), "Set weather city").setOnClickListener(v -> askCity());
         label(box, new TextView(this), "Clear browsing data").setOnClickListener(v -> {
             CookieManager.getInstance().removeAllCookies(null);
@@ -700,37 +682,24 @@ public class MainActivity extends Activity {
         String html = ""
             + "<meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>New tab</title>\n"
             + "<style>*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;background:#01030c;color:#f3f6ff;font-family:sans-serif}a{color:inherit;text-decoration:none}\n"
-            + "canvas{position:fixed;left:0;top:0;z-index:-1}.logo{width:118px;margin-top:5vh}\n"
+            + ".w{position:fixed;left:0;top:0;width:100%;height:100%;object-fit:cover;z-index:-1}.logo{width:118px;margin-top:5vh}\n"
             + "form{display:flex;align-items:center;width:84vw;max-width:560px;height:60px;margin-top:26px;border:1.5px solid #2f6bff;border-radius:32px;background:#050a20cc;box-shadow:0 0 18px #176bff55}\n"
             + "input{flex:1;min-width:0;padding:0 24px;border:0;background:none;color:#fff;font-size:16px;outline:0}button{width:44px;height:44px;margin-right:7px;border:1px solid #354bff;border-radius:50%;background:none;color:#fff;font-size:20px}\n"
             + ".g{display:flex;flex-wrap:wrap;justify-content:center;gap:18px 12px;margin:30px 10px 18px;max-width:640px}.a{width:70px;text-align:center;font-size:12px;overflow:hidden;transition:transform .15s}.a:active{transform:scale(.9)}\n"
             + "i{display:flex;align-items:center;justify-content:center;width:56px;height:56px;margin:0 auto 9px;border-radius:50%;border:1.5px solid #3f5cff;background:#060c28;font-style:normal;font-size:24px}i img{width:32px;height:32px;border-radius:8px}\n"
             + ".r{font-size:12px;margin-bottom:14px}#m{font-size:12px;padding:11px 22px;border:1px solid #2c46c9;border-radius:30px;background:#060c28cc}.q{margin:auto 24px 18px;padding-top:40px;max-width:560px;text-align:center;font:italic 14px serif;text-shadow:0 1px 8px #000;transition:opacity .6s}</style>\n"
-            + "<canvas id='k'></canvas><img class='logo' src='%HOME%logo.png'>\n"
-            + "<form action='%ENGINE%'><input name='q' placeholder='Search the web'><button>&#8594;</button></form>\n"
+            + "<img class='w' src='%HOME%wall.jpg'><img class='logo' src='%HOME%icon.png'>\n"
+            + "<form action='%ENGINE%'><span style='margin-left:22px;font-size:22px'>&#9906;</span><input name='q' placeholder='Search the web'><button>&#8594;</button></form>\n"
             + "<div class='g'>%TILES%<a class='a' href='%HOME%add'><i>+</i>Add</a></div><a class='r' href='%HOME%remove'>&#8854; Remove a shortcut</a>\n"
             + "<a id='m' href='%HOME%city'>Set your city for weather</a><div class='q' id='q'></div>\n"
             + "<script>var $=function(x){return document.getElementById(x)};\n"
-            + "function paint(){var k=$('k'),g=k.getContext('2d'),W=k.width=innerWidth,H=k.height=innerHeight,s=7;\n"
-            + "function rnd(){s=(s*16807)%2147483647;return s/2147483647}\n"
-            + "function blob(x,y,r,c,a){var q=g.createRadialGradient(x,y,0,x,y,r);q.addColorStop(0,'rgba('+c+','+a+')');q.addColorStop(1,'rgba('+c+',0)');g.fillStyle=q;g.fillRect(x-r,y-r,r*2,r*2)}\n"
-            + "var bg=g.createLinearGradient(0,0,0,H);bg.addColorStop(0,'#01030c');bg.addColorStop(.6,'#071348');bg.addColorStop(1,'#030719');g.fillStyle=bg;g.fillRect(0,0,W,H);\n"
-            + "for(var i=0;i<260;i++){g.fillStyle='rgba(225,235,255,'+rnd()*.8+')';g.fillRect(rnd()*W,rnd()*H*.75,rnd()*1.8,rnd()*1.8)}\n"
-            + "function planet(x,y,r,fill){g.save();g.shadowColor='#2f7bff';g.shadowBlur=40;g.fillStyle=fill;g.beginPath();g.arc(x,y,r,0,7);g.fill();g.lineWidth=2.5;g.strokeStyle='#8fc4ff';g.stroke();g.restore()}\n"
-            + "var p=g.createRadialGradient(W*.8,H*.1,0,W*1.12,H*.2,W*.45);p.addColorStop(0,'#1d4bb8');p.addColorStop(1,'#030a24');planet(W*1.12,H*.2,W*.4,p);\n"
-            + "function cloud(x,y,sx,sy,n){for(var i=0;i<n;i++){var a=x+(rnd()-.5)*sx,b=y+(rnd()-.5)*sy,r=18+rnd()*W*.07;blob(a,b,r,'10,18,66',.85);blob(a-r*.15,b-r*.4,r*.7,'70,96,220',.3)}}\n"
-            + "cloud(0,H*.24,W*.4,H*.1,45);cloud(W,H*.36,W*.35,H*.14,45);\n"
-            + "var R=W*2.2,h=g.createLinearGradient(0,H*.66,0,H);h.addColorStop(0,'#173a9e');h.addColorStop(.25,'#08153f');h.addColorStop(1,'#02040f');\n"
-            + "g.save();g.translate(W*.5,H*.66);g.rotate(-.08);planet(0,R,R,h);g.restore();\n"
-            + "cloud(W*.05,H*.62,W*.5,H*.1,50);cloud(W*.5,H*.95,W*1.2,H*.12,110);cloud(W*.95,H*.8,W*.45,H*.14,55)}\n"
-            + "paint();var last=innerWidth;addEventListener('resize',function(){if(innerWidth!=last){last=innerWidth;paint()}});\n"
             + "var Q=['The only way to do great work is to love what you do. — Steve Jobs','Talk is cheap. Show me the code. — Linus Torvalds','The biggest risk is not taking any risk. — Mark Zuckerberg','Your most unhappy customers are your greatest source of learning. — Bill Gates'],n=0;\n"
-            + "function next(){$('q').style.opacity=0;setTimeout(function(){$('q').textContent=Q[n++%Q.length];$('q').style.opacity=1},600)}next();setInterval(next,30000);\n"
+            + "function next(){$('q').style.opacity=0;setTimeout(function(){$('q').textContent=Q[n++%Q.length];$('q').style.opacity=1},600)}next();setInterval(next,10000);\n"
             + "function get(u){return fetch(u).then(function(r){return r.json()})}\n"
             + "var city='%CITY%';\n"
             + "if(city)get('https://geocoding-api.open-meteo.com/v1/search?count=1&name='+city).then(function(a){var p=a.results[0];return get('https://api.open-meteo.com/v1/forecast?current=temperature_2m,weather_code,is_day&timezone=auto&latitude='+p.latitude+'&longitude='+p.longitude).then(function(x){\n"
             + "var c=x.current,w=c.weather_code,s=w==0?'Clear':w<3?'Partly cloudy':w==3?'Cloudy':w<50?'Fog':(w>=71&&w<=77)||w==85||w==86?'Snow':w>=95?'Thunderstorm':'Rain';\n"
-            + "$('m').textContent=p.name+' • '+Math.round(c.temperature_2m)+'°C • '+s+' • '+(c.is_day?'Day':'Night')+' • '+c.time.slice(11)})}).catch(function(){$('m').textContent='Weather unavailable'})</script>\n";
+            + "$('m').textContent=(w==0?(c.is_day?'☀️ ':'🌙 '):w<4?'⛅ ':w<50?'🌫️ ':'🌧️ ')+p.name+' • '+Math.round(c.temperature_2m)+'°C • '+s+' • '+(c.is_day?'Day':'Night')+' • '+c.time.slice(11)})}).catch(function(){$('m').textContent='Weather unavailable'})</script>\n";
         return html.replace("%HOME%", HOME).replace("%ENGINE%", engine()).replace("%CITY%", city).replace("%TILES%", tiles);
     }
 
