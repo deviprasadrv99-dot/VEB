@@ -106,17 +106,17 @@ public class MainActivity extends Activity {
         if (android.provider.Settings.Global.getFloat(getContentResolver(), android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f) return;
         final Intro view = new Intro(this);
         ((ViewGroup) getWindow().getDecorView()).addView(view, new ViewGroup.LayoutParams(-1, -1));
-        android.animation.ValueAnimator run = android.animation.ValueAnimator.ofFloat(0f, 4.4f);
-        run.setDuration(4400);
+        android.animation.ValueAnimator run = android.animation.ValueAnimator.ofFloat(0f, 5.2f);
+        run.setDuration(5200);
         run.setInterpolator(new android.view.animation.LinearInterpolator());
         run.addUpdateListener(a -> {
             view.time = (Float) a.getAnimatedValue();
-            view.setAlpha(Math.min(1f, (4.4f - view.time) / 0.5f));
+            view.setAlpha(Math.min(1f, (5.2f - view.time) / 0.5f));
             view.invalidate();
-            if (view.time >= 4.4f) ((ViewGroup) getWindow().getDecorView()).removeView(view);
+            if (view.time >= 5.2f) ((ViewGroup) getWindow().getDecorView()).removeView(view);
         });
         view.setOnClickListener(v -> run.end());
-        run.start();
+        view.postDelayed(run::start, 900);
     }
 
     class Intro extends View {
@@ -138,7 +138,7 @@ public class MainActivity extends Activity {
             android.graphics.Canvas c = new android.graphics.Canvas(mask);
             android.graphics.Paint brush = new android.graphics.Paint(1);
             brush.setStyle(android.graphics.Paint.Style.STROKE);
-            brush.setStrokeWidth(66 * k);
+            brush.setStrokeWidth(74 * k);
             brush.setStrokeCap(android.graphics.Paint.Cap.ROUND);
             c.drawPath(line, brush);
             brush.setStyle(android.graphics.Paint.Style.FILL);
@@ -167,7 +167,10 @@ public class MainActivity extends Activity {
             return android.graphics.Bitmap.createBitmap(pixels, w, h, android.graphics.Bitmap.Config.ARGB_8888);
         }
 
-        Intro(Context context) { super(context); }
+        Intro(Context context) {
+            super(context);
+            onlyV = withoutRing();
+        }
 
         float ease(float from, float length) {
             float p = Math.max(0, Math.min(1, (time - from) / length));
@@ -206,7 +209,7 @@ public class MainActivity extends Activity {
             c.drawBitmap(onlyV, null, box, paint);
             c.restore();
 
-            float turn = ease(1.0f, 1.7f);
+            float turn = ease(1.2f, 2.3f);
             android.graphics.PathMeasure measure = new android.graphics.PathMeasure(line, false);
             if (turn > 0) {
                 android.graphics.Path done = new android.graphics.Path(), shown = new android.graphics.Path();
@@ -221,10 +224,10 @@ public class MainActivity extends Activity {
             if (turn > 0 && turn < 1) {
                 float[] at = new float[2];
                 measure.getPosTan(measure.getLength() * turn, at, null);
-                glow(c, at[0], at[1], size * 0.07f);
+                glow(c, at[0], at[1], size * 0.13f);
             }
 
-            float words = ease(2.4f, 1.0f);
+            float words = ease(3.2f, 0.9f);
             c.save();
             c.clipRect(left, top + height * 0.8f, left + size * words, top + height);
             c.translate(0, (1 - words) * height * 0.04f);
@@ -232,16 +235,16 @@ public class MainActivity extends Activity {
             c.drawBitmap(logo, null, box, paint);
             c.restore();
 
-            paint.setAlpha((int) (255 * ease(3.2f, 0.5f)));
+            paint.setAlpha((int) (255 * ease(4.0f, 0.5f)));
             c.drawBitmap(logo, null, box, paint);
-            float spark = (float) Math.sin(Math.PI * ease(2.6f, 0.9f));
+            float spark = (float) Math.sin(Math.PI * ease(3.4f, 0.9f));
             if (spark > 0.01f) glow(c, starX, starY, size * 0.12f * spark);
 
             paint.setTextAlign(android.graphics.Paint.Align.CENTER);
             paint.setTextSize(size * 0.045f);
             paint.setLetterSpacing(0.35f);
             paint.setColor(0xFFC9D5F5);
-            paint.setAlpha((int) (255 * ease(3.3f, 0.5f)));
+            paint.setAlpha((int) (255 * ease(4.0f, 0.5f)));
             c.drawText("BEYOND THE WEB.", w / 2, top + height + size * 0.09f, paint);
         }
 
