@@ -124,6 +124,49 @@ public class MainActivity extends Activity {
         final android.graphics.Paint paint = new android.graphics.Paint(3);
         final android.graphics.Bitmap logo = android.graphics.BitmapFactory.decodeResource(getResources(), R.drawable.logo);
 
+        android.graphics.Bitmap onlyV;
+
+        android.graphics.Bitmap withoutRing() {
+            int w = logo.getWidth(), h = logo.getHeight();
+            float k = w / 1010f;
+            android.graphics.Path line = new android.graphics.Path();
+            for (int i = 0; i < RING.length; i += 2) {
+                float x = (RING[i] - 140) * k, y = (RING[i + 1] - 245) * k;
+                if (i == 0) line.moveTo(x, y); else line.lineTo(x, y);
+            }
+            android.graphics.Bitmap mask = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas c = new android.graphics.Canvas(mask);
+            android.graphics.Paint brush = new android.graphics.Paint(1);
+            brush.setStyle(android.graphics.Paint.Style.STROKE);
+            brush.setStrokeWidth(66 * k);
+            brush.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            c.drawPath(line, brush);
+            brush.setStyle(android.graphics.Paint.Style.FILL);
+            c.drawOval(695 * k, 68 * k, 975 * k, 94 * k, brush);
+            c.drawOval(820 * k, 0, 848 * k, 142 * k, brush);
+            c.drawCircle(834 * k, 81 * k, 36 * k, brush);
+            int[] pixels = new int[w * h], cover = new int[w * h];
+            logo.getPixels(pixels, 0, w, 0, 0, w, h);
+            mask.getPixels(cover, 0, w, 0, 0, w, h);
+            for (int x = 0; x < w; x++) {
+                for (int y = 0; y < h; y++) {
+                    if ((cover[y * w + x] >>> 24) == 0) continue;
+                    int end = y;
+                    while (end < h && (cover[end * w + x] >>> 24) != 0) end++;
+                    int above = y > 0 ? pixels[(y - 1) * w + x] : 0, below = end < h ? pixels[end * w + x] : 0;
+                    for (int j = y; j < end; j++) {
+                        float t = (j - y + 1f) / (end - y + 1f);
+                        int color = 0;
+                        for (int shift = 0; shift < 32; shift += 8)
+                            color |= (int) (((above >>> shift) & 255) * (1 - t) + ((below >>> shift) & 255) * t) << shift;
+                        pixels[j * w + x] = color;
+                    }
+                    y = end;
+                }
+            }
+            return android.graphics.Bitmap.createBitmap(pixels, w, h, android.graphics.Bitmap.Config.ARGB_8888);
+        }
+
         Intro(Context context) { super(context); }
 
         float ease(float from, float length) {
@@ -157,10 +200,10 @@ public class MainActivity extends Activity {
             float v = ease(0.2f, 1.3f);
             c.save();
             c.clipRect(left, top, left + size, top + height * 0.8f);
-            c.clipOutPath(band);
             c.scale(0.92f + 0.08f * v, 0.92f + 0.08f * v, w / 2, top + height * 0.4f);
             paint.setAlpha((int) (255 * v));
-            c.drawBitmap(logo, null, box, paint);
+            if (onlyV == null) onlyV = withoutRing();
+            c.drawBitmap(onlyV, null, box, paint);
             c.restore();
 
             float turn = ease(1.0f, 1.7f);
