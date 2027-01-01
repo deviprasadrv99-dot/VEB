@@ -13,7 +13,7 @@ jobs:
           cd app/src/main/res
           mkdir -p drawable-nodpi drawable-anydpi-v26
           mv drawable/icon.png drawable-nodpi/icon_art.png
-          echo '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@android:color/black"/><foreground android:drawable="@drawable/icon_art"/></adaptive-icon>' > drawable-anydpi-v26/icon.xml
+          echo '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@android:color/black"/><foreground><inset android:drawable="@drawable/icon_art" android:inset="17%"/></foreground></adaptive-icon>' > drawable-anydpi-v26/icon.xml
       - run: |
           cd app/src/main
           mkdir -p res/values res/values-v31
